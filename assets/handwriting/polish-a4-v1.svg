@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297" xml:lang="pl">
+  <title>BedPlotter — próbka polskiego pisma odręcznego</title>
+  <desc>Formularz A4 do zebrania próbek polskiego pisma łączonego.</desc>
+  <defs>
+    <path id="writing-line" d="M24 13H194" fill="none" stroke="#aaa" stroke-width=".22" stroke-dasharray=".6 1.15"/>
+  </defs>
+  <rect width="210" height="297" fill="white"/>
+
+  <!-- Marker centers (mm), clockwise from top left: (13,13), (197,13), (197,284), (13,284). -->
+  <path fill="#111" d="M10 10h6v6h-6z M194 10h6v6h-6z M194 281h6v6h-6z M10 281h6v6h-6z"/>
+  <circle cx="21" cy="13" r=".95" fill="#111"/>
+
+  <g font-family="DejaVu Sans, sans-serif" fill="#171717">
+    <text x="26" y="14.2" font-size="2.65" font-weight="bold" letter-spacing=".25">BEDPLOTTER / PL-A4-V1</text>
+    <text x="16" y="25" font-size="6" font-weight="bold">Próbka pisma odręcznego</text>
+    <g font-size="2.65">
+      <text x="16" y="31.5">Przepisz tekst pod każdym wierszem. Pisz naturalnie i łącz litery tak jak zwykle.</text>
+      <text x="16" y="36">Użyj ciemnego długopisu. Wydrukuj w skali 100% na A4, bez dopasowania do strony.</text>
+      <text x="16" y="40.5">Zeskanuj całą kartkę w 300 dpi (kolor lub skala szarości). Nie obcinaj znaczników.</text>
+    </g>
+    <path d="M16 45H194" stroke="#ccc" stroke-width=".25"/>
+
+    <!-- Each writing region is x=24..194 and y=row origin+2..row origin+16, in mm. -->
+    <g font-size="3.05">
+      <g transform="translate(0 53)"><text x="16" fill="#555">01</text><text x="24">W Szczecinie czeka na mnie przyjaciółka.</text><use href="#writing-line"/></g>
+      <g transform="translate(0 71)"><text x="16" fill="#555">02</text><text x="24">Krzyś chrupie chleb, a Grześ czyta.</text><use href="#writing-line"/></g>
+      <g transform="translate(0 89)"><text x="16" fill="#555">03</text><text x="24">Żółty żuk schował się pod dużą gałęzią.</text><use href="#writing-line"/></g>
+      <g transform="translate(0 107)"><text x="16" fill="#555">04</text><text x="24">Dżem z wiśni pachnie w całym domu.</text><use href="#writing-line"/></g>
+      <g transform="translate(0 125)"><text x="16" fill="#555">05</text><text x="24">Idź nad rzekę i posłuchaj dźwięku wody.</text><use href="#writing-line"/></g>
+      <g transform="translate(0 143)"><text x="16" fill="#555">06</text><text x="24">Późną jesienią źrebak biega po łące.</text><use href="#writing-line"/></g>
+      <g transform="translate(0 161)"><text x="16" fill="#555">07</text><text x="24">Na festynie kupiliśmy pączki i makowiec.</text><use href="#writing-line"/></g>
+      <g transform="translate(0 179)"><text x="16" fill="#555">08</text><text x="24">Wsiadam do pociągu, choć wciąż pada.</text><use href="#writing-line"/></g>
+      <g transform="translate(0 197)"><text x="16" fill="#555">09</text><text x="24">Czesia czeka na przystanku przy szkole.</text><use href="#writing-line"/></g>
+      <g transform="translate(0 215)"><text x="16" fill="#555">10</text><text x="24">Na szczęście zdążyliśmy przed burzą.</text><use href="#writing-line"/></g>
+      <g transform="translate(0 233)"><text x="16" fill="#555">11</text><text x="24">Jutro o 8:30? Tak, za 15 minut! 24679</text><use href="#writing-line"/></g>
+      <g transform="translate(0 251)"><text x="16" fill="#555">12</text><text x="24">Napisz jedno dowolne zdanie. Bez nazwisk i adresów.</text><use href="#writing-line"/></g>
+    </g>
+    <text x="24" y="279" font-size="2.5" fill="#555">Wiersz 12 jest dowolny — zachowaj jego treść osobno do późniejszego porównania.</text>
+  </g>
+</svg>

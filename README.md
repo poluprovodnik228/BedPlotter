@@ -87,6 +87,15 @@ cargo test
 
 ---
 
+## Handwriting samples
+
+Print the A4 worksheet at 100% scale: [Polish](assets/handwriting/polish-a4-v1.pdf) · [Russian](assets/handwriting/russian-a4-v1.pdf).
+Copy the printed sentences onto the dotted lines in your usual connected handwriting, using a dark pen. Write one extra sentence of your choice on line 12 and keep its text separately.
+Scan the whole sheet at 300 dpi in grayscale or color without cropping the four corner squares.
+
+These worksheets are for collecting samples only. BedPlotter does not import scans or generate handwriting from them yet.
+
+---
 ## 📜 License
 
 This project is licensed under the [MIT License](LICENSE).
