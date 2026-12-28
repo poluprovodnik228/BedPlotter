@@ -87,21 +87,27 @@ cargo test
 
 ---
 
-## Handwriting samples
+## Handwriting samples and custom fonts
 
-Print the A4 worksheet at 100% scale: [Polish](assets/handwriting/polish-a4-v1.pdf) · [Russian](assets/handwriting/russian-a4-v1.pdf).
-Copy the printed sentences onto the dotted lines in your usual connected handwriting, using a dark pen. Write one extra sentence of your choice on line 12 and keep its text separately.
-Scan the whole sheet at 300 dpi in grayscale or color without cropping the four corner squares.
+### Import your own font from a worksheet
 
-These worksheets are for collecting samples only. BedPlotter does not import scans or generate handwriting from them yet.
+Print one of the fixed-cell A4 worksheets at **100% scale**:
 
-### My handwriting mode (prototype)
+- [Russian](assets/handwriting/glyph-russian-a4-v1.pdf)
+- [English](assets/handwriting/glyph-english-a4-v1.pdf)
+- [Polish](assets/handwriting/glyph-polish-a4-v1.pdf)
 
-The Text tool has a **My handwriting (Polish)** style. It builds words from pen strokes traced from the scanned Polish sheet. It checks distances between neighbouring stroke segments and only adds short bridges that clear the nearby strokes. Bounding boxes may overlap without the letters touching. Some letters have several scanned variants; close matches can alternate deterministically. Local width and spacing, and each word's height, also vary by up to 2% without changing the word's overall width or breaking its strokes. The profile is stored in [profile.json](assets/handwriting/profile.json).
+Each page has one character per cell, light-gray guides and four solid black corner markers. Write **one character in each cell**, without joining neighbouring cells: lowercase letters between the x-height line and the lower baseline, capitals and tall letters up to the upper guide, descenders below the baseline. Use a dark pen. Scan the whole page without cropping the four corner markers.
+
+In the Text tool choose the worksheet language and click **Create font from worksheet…**, then select the scan. BedPlotter finds the corner markers, separates dark pen ink from the light printed grid, thins the strokes and creates a standalone font for the selected language. Empty/unrecognised cells are listed in the status bar. The new font is saved automatically to the BedPlotter config folder (`handwriting-custom.json`) and is available as **Custom font** after restart.
+
+Use **Save font…** to export the created font as a JSON file and **Load font…** to import it later. The embedded **My handwriting (Polish, test)** style remains as a test profile and is not affected by custom fonts. The other sentence worksheets ([Polish](assets/handwriting/polish-a4-v1.pdf) · [Russian](assets/handwriting/russian-a4-v1.pdf)) are still sample-collection sheets for the traced test profile.
+
+### My handwriting mode (test profile)
+
+The Text tool has a **My handwriting (Polish, test)** style. It builds words from pen strokes traced from the scanned Polish sheet. It checks distances between neighbouring stroke segments and only adds short bridges that clear the nearby strokes. Bounding boxes may overlap without the letters touching. Some letters have several scanned variants; close matches can alternate deterministically. Local width and spacing, and each word's height, also vary by up to 2% without changing the word's overall width or breaking its strokes. The profile is stored in [profile.json](assets/handwriting/profile.json).
 
 Current coverage: all 32 lowercase letters of the Polish alphabet, capitals `C D G J P S W`, punctuation `. , !`, and spaces. Some accents use a separate stroke taken from another letter on the same scan. Missing characters are skipped and listed below the font selector. If two letters cannot be connected without distorting their shapes, they stay separate and the pair is listed as unsupported. Separate letters can sit closer if there's enough clearance between their strokes; word spaces are unchanged. Handwriting polylines keep their stroke order and direction in preview and G-code; ordinary shapes can still be optimized. Every stroke uses one plotter line width.
-
-The rest of the capitals, digits, an in-app scan importer, a second worksheet for missing letters and joins, and learned join scoring are not implemented yet.
 
 ---
 ## 📜 License
