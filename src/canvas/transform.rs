@@ -372,29 +372,23 @@ impl PerspectiveCalibration {
 
             let r = if is_active || is_hovered { handle_radius + 3.0 } else { handle_radius };
 
-            // Clean 1px border with dark fill
-            painter.circle_stroke(pt, r, egui::Stroke::new(1.5_f32, col));
-            painter.circle_filled(pt, r - 2.0, Color32::from_rgb(24, 24, 27));
-            painter.circle_filled(pt, 3.0, col);
+            // Translucent handles keep the table corners visible underneath.
+            let border = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 200);
+            let dot = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 180);
+            painter.circle_stroke(pt, r, egui::Stroke::new(1.5_f32, border));
+            painter.circle_filled(pt, r - 2.0, Color32::from_rgba_unmultiplied(24, 24, 27, 80));
+            painter.circle_filled(pt, 3.0, dot);
 
-            // Label badge with #27272a background, border #3f3f46, text #f4f4f5
             let label_pos = pt + Vec2::new(16.0, -10.0);
-            painter.rect_filled(
-                Rect::from_min_size(label_pos + Vec2::new(-4.0, -2.0), Vec2::new(80.0, 18.0)),
-                4.0,
-                Color32::from_rgb(39, 39, 42),
-            );
-            painter.rect_stroke(
-                Rect::from_min_size(label_pos + Vec2::new(-4.0, -2.0), Vec2::new(80.0, 18.0)),
-                4.0,
-                Stroke::new(1.0_f32, Color32::from_rgb(63, 63, 70)),
-            );
+            let label_rect = Rect::from_min_size(label_pos + Vec2::new(-4.0, -2.0), Vec2::new(80.0, 18.0));
+            painter.rect_filled(label_rect, 4.0, Color32::from_rgba_unmultiplied(39, 39, 42, 140));
+            painter.rect_stroke(label_rect, 4.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(63, 63, 70, 160)));
             painter.text(
                 label_pos,
                 egui::Align2::LEFT_TOP,
                 label,
                 egui::FontId::monospace(10.0),
-                Color32::from_rgb(244, 244, 245),
+                Color32::from_rgba_unmultiplied(244, 244, 245, 220),
             );
         }
     }
