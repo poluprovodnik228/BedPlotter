@@ -909,4 +909,14 @@ mod tests {
         assert_eq!(gcode.matches("; pen up").count(), polylines.len());
         // Every polyline, including unsupported letter pairs, gets one pen down/up pair.
     }
+
+    #[test]
+    fn scanned_a_is_one_stroke() {
+        let variants: Vec<_> = profile().variants.iter().filter(|v| v.character() == Some('a')).collect();
+        assert!(variants.iter().any(|v| v.position == "isolated"));
+        assert!(variants.iter().any(|v| v.position == "medial" && v.entry.is_some() && v.exit.is_some()));
+        assert!(variants.iter().all(|v| v.strokes.len() == 1));
+        assert_eq!(render_text("a", 14.0).len(), 1);
+    }
+
 }
