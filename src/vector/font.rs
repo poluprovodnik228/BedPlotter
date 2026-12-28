@@ -8,6 +8,13 @@ pub enum FontStyle {
     TechnicalGost,
     Cursive,
     MyHandwriting,
+    CustomHandwriting,
+}
+
+impl FontStyle {
+    pub fn is_handwriting(self) -> bool {
+        matches!(self, Self::MyHandwriting | Self::CustomHandwriting)
+    }
 }
 
 /// A built-in Single-Line (Stroke) Vector Font for pen plotters.
@@ -28,6 +35,9 @@ impl StrokeFont {
         if style == FontStyle::MyHandwriting {
             return super::handwriting::render_text(text, font_size_mm);
         }
+        if style == FontStyle::CustomHandwriting {
+            return super::handwriting::render_custom_text(text, font_size_mm);
+        }
         let font_size_mm = font_size_mm.max(0.5);
         let char_w = font_size_mm * 0.65;
         let char_h = font_size_mm;
@@ -37,7 +47,7 @@ impl StrokeFont {
         let slant = match style {
             FontStyle::TechnicalGost => 0.0_f32,
             FontStyle::Cursive => 0.268_f32, // ~15° cursive italic shear
-            FontStyle::MyHandwriting => 0.0_f32,
+            FontStyle::MyHandwriting | FontStyle::CustomHandwriting => 0.0_f32,
         };
 
         let mut all_polylines = Vec::new();

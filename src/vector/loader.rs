@@ -122,7 +122,7 @@ impl VectorItem {
         humanizer_strength: f32,
     ) {
         let mut polylines = StrokeFont::render_text_styled(text, font_size_mm, style);
-        if humanizer_strength > 0.001 && !polylines.is_empty() && style != FontStyle::MyHandwriting {
+        if humanizer_strength > 0.001 && !polylines.is_empty() && !style.is_handwriting() {
             polylines = Humanizer::humanize_polylines(&polylines, humanizer_strength);
         }
         VectorDocument::normalize_and_center_cartesian(&mut polylines);
@@ -740,7 +740,7 @@ impl VectorDocument {
         humanizer_strength: f32,
     ) {
         let mut polylines = StrokeFont::render_text_styled(text, font_size_mm, style);
-        if humanizer_strength > 0.001 && !polylines.is_empty() && style != FontStyle::MyHandwriting {
+        if humanizer_strength > 0.001 && !polylines.is_empty() && !style.is_handwriting() {
             polylines = Humanizer::humanize_polylines(&polylines, humanizer_strength);
         }
         Self::normalize_and_center_cartesian(&mut polylines);
@@ -888,7 +888,7 @@ impl VectorDocument {
             let protect = item
                 .text_data
                 .as_ref()
-                .is_some_and(|data| data.style == FontStyle::MyHandwriting);
+                .is_some_and(|data| data.style.is_handwriting());
             if optimize_others && !protect {
                 out.extend(PathOptimizer::optimize(raw));
             } else {

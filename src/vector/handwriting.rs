@@ -7,9 +7,11 @@
 
 use super::loader::Polyline;
 use egui::{pos2, Pos2};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::sync::OnceLock;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, RwLock};
 
 const PROFILE_JSON: &str = include_str!("../../assets/handwriting/profile.json");
 const TUCK_LOCAL: f32 = 0.24;
@@ -24,8 +26,8 @@ const LIFT_COST: f32 = 3.4;
 const VARIATION_TOLERANCE: f32 = 0.03;
 const GEOMETRY_VARIATION: f32 = 0.02;
 
-#[derive(Debug, Deserialize)]
-struct Profile {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Profile {
     cap_height: f32,
     x_height: f32,
     space_advance: f32,
@@ -33,19 +35,19 @@ struct Profile {
     variants: Vec<Variant>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Entry {
     point: [f32; 2],
     inward: [f32; 2],
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Exit {
     point: [f32; 2],
     outward: [f32; 2],
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Variant {
     ch: String,
     position: String,
@@ -106,35 +108,188 @@ impl LayoutReport {
     }
 }
 
-fn profile() -> &'static Profile {
-    static PROFILE: OnceLock<Profile> = OnceLock::new();
+struct LoadedProfile {
+    profile: Profile,
+    fits: Vec<OnceLock<PairFit>>,
+    report_unsupported: bool,
+}
+
+impl LoadedProfile {
+    fn new(profile: Profile) -> Arc<Self> {
+        let n = profile.variants.len();
+        let report_unsupported = profile
+            .variants
+            .iter()
+            .any(|v| v.entry.is_some() || v.exit.is_some());
+        Arc::new(Self {
+            profile,
+            fits: (0..n * n).map(|_| OnceLock::new()).collect(),
+            report_unsupported,
+        })
+    }
+}
+
+fn validate_profile(profile: &Profile) -> Result<(), String> {
+    if profile.cap_height <= 0.0 || profile.x_height <= 0.0 || profile.variants.is_empty() {
+        return Err("Пустой или повреждённый профиль шрифта".into());
+    }
+    if profile.variants.iter().any(|v| v.strokes.iter().all(|s| s.len() < 2)) {
+        return Err("В профиле есть буква без штрихов".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn parse_profile(json: &str) -> Result<Profile, String> {
+    let profile: Profile = serde_json::from_str(json).map_err(|e| format!("Ошибка чтения шрифта: {e}"))?;
+    validate_profile(&profile)?;
+    Ok(profile)
+}
+
+fn embedded_loaded() -> &'static Arc<LoadedProfile> {
+    static PROFILE: OnceLock<Arc<LoadedProfile>> = OnceLock::new();
     PROFILE.get_or_init(|| {
-        let parsed: Profile =
-            serde_json::from_str(PROFILE_JSON).expect("embedded handwriting profile must be valid JSON");
-        assert!(parsed.cap_height > 0.0 && parsed.x_height > 0.0 && !parsed.variants.is_empty());
-        parsed
+        LoadedProfile::new(parse_profile(PROFILE_JSON).expect("embedded handwriting profile must be valid JSON"))
     })
 }
 
-fn has_char(ch: char) -> bool {
-    profile()
-        .variants
-        .iter()
-        .any(|variant| variant.character() == Some(ch))
+fn profile() -> &'static Profile {
+    &embedded_loaded().profile
+}
+
+static CUSTOM_PROFILE: RwLock<Option<Arc<LoadedProfile>>> = RwLock::new(None);
+
+fn custom_loaded() -> Option<Arc<LoadedProfile>> {
+    CUSTOM_PROFILE.read().ok().and_then(|guard| guard.clone())
+}
+
+pub fn has_custom_profile() -> bool {
+    custom_loaded().is_some()
+}
+
+pub fn custom_profile_char_count() -> usize {
+    custom_loaded().map_or(0, |loaded| {
+        let chars: HashSet<char> = loaded.profile.variants.iter().filter_map(Variant::character).collect();
+        chars.len()
+    })
+}
+
+pub fn install_custom_profile(profile: Profile) {
+    if validate_profile(&profile).is_ok() {
+        if let Ok(mut guard) = CUSTOM_PROFILE.write() {
+            *guard = Some(LoadedProfile::new(profile));
+        }
+    }
+}
+
+pub fn custom_profile_json() -> Option<String> {
+    custom_loaded().and_then(|loaded| serde_json::to_string_pretty(&loaded.profile).ok())
+}
+
+pub fn custom_font_path() -> Option<PathBuf> {
+    directories::ProjectDirs::from("com", "bedplotter", "BedPlotter")
+        .map(|dirs| dirs.config_dir().join("handwriting-custom.json"))
+}
+
+pub fn save_custom_profile_to(path: &Path) -> Result<(), String> {
+    let json = custom_profile_json().ok_or_else(|| "Сначала создайте свой шрифт из бланка".to_string())?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Не удалось создать папку: {e}"))?;
+    }
+    fs::write(path, json).map_err(|e| format!("Не удалось сохранить шрифт: {e}"))
+}
+
+pub fn save_custom_profile_to_default() -> Result<PathBuf, String> {
+    let path = custom_font_path().ok_or_else(|| "Не найдена папка настроек".to_string())?;
+    save_custom_profile_to(&path)?;
+    Ok(path)
+}
+
+pub fn load_custom_profile_from(path: &Path) -> Result<usize, String> {
+    let json = fs::read_to_string(path).map_err(|e| format!("Не удалось открыть шрифт: {e}"))?;
+    let profile = parse_profile(&json)?;
+    let chars: HashSet<char> = profile.variants.iter().filter_map(Variant::character).collect();
+    install_custom_profile(profile);
+    Ok(chars.len())
+}
+
+pub fn load_saved_custom_profile() -> Result<usize, String> {
+    let path = custom_font_path().ok_or_else(|| "Не найдена папка настроек".to_string())?;
+    if !path.exists() {
+        return Err("Сохранённый шрифт ещё не создан".into());
+    }
+    load_custom_profile_from(&path)
+}
+
+impl Profile {
+    pub fn variant_count(&self) -> usize {
+        self.variants.len()
+    }
+
+    /// Builds an isolated-glyph profile from normalized strokes relative to baseline/x-height.
+    pub fn from_glyphs(glyphs: Vec<(char, Vec<Vec<[f32; 2]>>)>) -> Result<Self, String> {
+        let mut variants = Vec::new();
+        for (ch, mut strokes) in glyphs {
+            strokes.retain(|s| s.len() >= 2);
+            if strokes.is_empty() {
+                continue;
+            }
+            let max_x = strokes.iter().flatten().map(|p| p[0]).fold(f32::MIN, f32::max);
+            let min_x = strokes.iter().flatten().map(|p| p[0]).fold(f32::MAX, f32::min);
+            let width = (max_x - min_x).max(0.05) + 0.08;
+            for stroke in &mut strokes {
+                for p in stroke {
+                    p[0] -= min_x;
+                }
+            }
+            variants.push(Variant {
+                ch: ch.to_string(),
+                position: "isolated".into(),
+                source: "worksheet".into(),
+                width,
+                strokes,
+                entry: None,
+                exit: None,
+            });
+        }
+        let profile = Self {
+            cap_height: 0.65,
+            x_height: 0.42,
+            space_advance: 0.55,
+            line_height: 1.65,
+            variants,
+        };
+        validate_profile(&profile)?;
+        Ok(profile)
+    }
+}
+
+fn profile_has_char(p: &Profile, ch: char) -> bool {
+    p.variants.iter().any(|variant| variant.character() == Some(ch))
 }
 
 /// Characters from `text` that have no traced glyph in the personal profile.
 pub fn missing_chars(text: &str) -> Vec<char> {
+    missing_chars_in(profile(), text)
+}
+
+fn missing_chars_in(p: &Profile, text: &str) -> Vec<char> {
     let mut seen = HashSet::new();
     let mut missing = Vec::new();
     for ch in text.chars() {
-        if ch.is_whitespace() || seen.contains(&ch) || has_char(ch) {
+        if ch.is_whitespace() || seen.contains(&ch) || profile_has_char(p, ch) {
             continue;
         }
         seen.insert(ch);
         missing.push(ch);
     }
     missing
+}
+
+pub fn missing_chars_custom(text: &str) -> Vec<char> {
+    match custom_loaded() {
+        Some(loaded) => missing_chars_in(&loaded.profile, text),
+        None => text.chars().filter(|c| !c.is_whitespace()).collect(),
+    }
 }
 
 /// Renders with the profile and returns join diagnostics from the same pass.
@@ -149,12 +304,22 @@ pub fn render_text(text: &str, font_size_mm: f32) -> Vec<Polyline> {
     render_layout(text, font_size_mm).0
 }
 
+pub fn render_custom_text(text: &str, font_size_mm: f32) -> Vec<Polyline> {
+    custom_loaded()
+        .map(|loaded| render_layout_loaded(&loaded, text, font_size_mm).0)
+        .unwrap_or_default()
+}
+
 fn render_layout(text: &str, font_size_mm: f32) -> (Vec<Polyline>, LayoutReport) {
-    let p = profile();
+    render_layout_loaded(embedded_loaded(), text, font_size_mm)
+}
+
+fn render_layout_loaded(loaded: &LoadedProfile, text: &str, font_size_mm: f32) -> (Vec<Polyline>, LayoutReport) {
+    let p = loaded;
     let font_size = font_size_mm.max(0.5);
-    let scale = font_size / p.cap_height;
-    let line_height = p.line_height * font_size;
-    let space_advance = p.space_advance * scale;
+    let scale = font_size / p.profile.cap_height;
+    let line_height = p.profile.line_height * font_size;
+    let space_advance = p.profile.space_advance * scale;
     let mut strokes: Vec<Vec<Pos2>> = Vec::new();
     let mut joins: Vec<JoinInfo> = Vec::new();
     let mut baseline_y = 0.0_f32;
@@ -175,7 +340,7 @@ fn render_layout(text: &str, font_size_mm: f32) -> (Vec<Polyline>, LayoutReport)
                     run.clear();
                 }
                 cur_x += space_advance;
-            } else if has_char(ch) {
+            } else if profile_has_char(&p.profile, ch) {
                 run.push(ch);
             } else {
                 if !run.is_empty() {
@@ -386,12 +551,10 @@ fn fit_pair(a: &Variant, b: &Variant, x_height: f32) -> PairFit {
     }
 }
 
-fn profile_pair(a: usize, b: usize) -> PairFit {
-    static FITS: OnceLock<Vec<OnceLock<PairFit>>> = OnceLock::new();
-    let p = profile();
+fn profile_pair(loaded: &LoadedProfile, a: usize, b: usize) -> PairFit {
+    let p = &loaded.profile;
     let n = p.variants.len();
-    let fits = FITS.get_or_init(|| (0..n * n).map(|_| OnceLock::new()).collect());
-    *fits[a * n + b].get_or_init(|| fit_pair(&p.variants[a], &p.variants[b], p.x_height))
+    *loaded.fits[a * n + b].get_or_init(|| fit_pair(&p.variants[a], &p.variants[b], p.x_height))
 }
 
 fn variation_tie(word_index: usize, char_index: usize, variant: usize) -> u64 {
@@ -456,7 +619,8 @@ fn vary_word(strokes: &mut [Vec<Pos2>], mut cuts: Vec<f32>, baseline_y: f32, wor
     }
 }
 
-fn choose_variants(chars: &[char], word_index: usize, p: &Profile) -> Option<Vec<usize>> {
+fn choose_variants(chars: &[char], word_index: usize, loaded: &LoadedProfile) -> Option<Vec<usize>> {
+    let p = &loaded.profile;
     let candidates: Vec<Vec<usize>> = chars
         .iter()
         .map(|&ch| {
@@ -484,7 +648,7 @@ fn choose_variants(chars: &[char], word_index: usize, p: &Profile) -> Option<Vec
         for (j, &vi) in candidates[i].iter().enumerate() {
             let cur = &p.variants[vi];
             for (k, &prev_vi) in candidates[i - 1].iter().enumerate() {
-                let fit = profile_pair(prev_vi, vi);
+                let fit = profile_pair(loaded, prev_vi, vi);
                 let total = dp[i - 1][k] + fit.cost + position_cost(cur, i, n);
                 let cand_tie = tie[i - 1][k].wrapping_add(variation_tie(word_index, i, vi));
                 let close = (total - dp[i][j]).abs() <= VARIATION_TOLERANCE;
@@ -530,7 +694,7 @@ fn place_word(
     chars: &[char],
     start_x: f32,
     baseline_y: f32,
-    p: &Profile,
+    loaded: &LoadedProfile,
     scale: f32,
     strokes: &mut Vec<Vec<Pos2>>,
     joins: &mut Vec<JoinInfo>,
@@ -539,7 +703,8 @@ fn place_word(
     if chars.is_empty() {
         return 0.0;
     }
-    let Some(chosen) = choose_variants(chars, word_index, p) else {
+    let p = &loaded.profile;
+    let Some(chosen) = choose_variants(chars, word_index, loaded) else {
         return 0.0;
     };
 
@@ -557,7 +722,7 @@ fn place_word(
         let mut pair_fit = None;
         if let Some(prev_vi) = prev_variant {
             let prev = &p.variants[prev_vi];
-            let fit = profile_pair(prev_vi, vi);
+            let fit = profile_pair(loaded, prev_vi, vi);
             cursor_x += (prev.width + fit.delta) * scale;
             pair_fit = Some(fit);
             if previous_char.is_some_and(char::is_alphabetic) && ch.is_alphabetic() {
@@ -621,7 +786,7 @@ fn place_word(
                 joins.push(JoinInfo {
                     from: prev_ch,
                     to: ch,
-                    status: if is_letter_pair { JoinStatus::Unsupported } else { JoinStatus::Lift },
+                    status: if is_letter_pair && loaded.report_unsupported { JoinStatus::Unsupported } else { JoinStatus::Lift },
                     stroke: None,
                     gap_xh: fit.gap_xh,
                     alignment: fit.alignment,
@@ -933,7 +1098,7 @@ mod tests {
         let p = profile();
         let i = variant_index('i', "medial", "kupiliśmy");
         let e = variant_index('e', "medial", "czeka");
-        let fit = profile_pair(i, e);
+        let fit = profile_pair(embedded_loaded(), i, e);
         assert!(fit.bridge.is_some());
         let i = &p.variants[i];
         let e = &p.variants[e];

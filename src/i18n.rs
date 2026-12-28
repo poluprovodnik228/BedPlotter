@@ -219,8 +219,43 @@ impl Tr {
 
     pub fn font_my_handwriting(l: Language) -> &'static str {
         match l {
-            Language::Russian => "Мой почерк (польский)",
-            Language::English => "My handwriting (Polish)",
+            Language::Russian => "Мой почерк (польский, тест)",
+            Language::English => "My handwriting (Polish, test)",
+        }
+    }
+
+    pub fn font_custom_handwriting(l: Language) -> &'static str {
+        match l {
+            Language::Russian => "Свой шрифт",
+            Language::English => "Custom font",
+        }
+    }
+
+    pub fn worksheet_language(l: Language) -> &'static str {
+        match l {
+            Language::Russian => "Бланк:",
+            Language::English => "Worksheet:",
+        }
+    }
+
+    pub fn worksheet_create(l: Language) -> &'static str {
+        match l {
+            Language::Russian => "Создать шрифт из бланка…",
+            Language::English => "Create font from worksheet…",
+        }
+    }
+
+    pub fn worksheet_save(l: Language) -> &'static str {
+        match l {
+            Language::Russian => "Сохранить шрифт…",
+            Language::English => "Save font…",
+        }
+    }
+
+    pub fn worksheet_load(l: Language) -> &'static str {
+        match l {
+            Language::Russian => "Загрузить шрифт…",
+            Language::English => "Load font…",
         }
     }
 

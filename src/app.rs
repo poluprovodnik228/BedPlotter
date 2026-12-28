@@ -7,6 +7,7 @@ use crate::vector::font::FontStyle;
 use crate::vector::handwriting;
 use crate::vector::loader::VectorDocument;
 use crate::vector::optimizer::PathOptimizer;
+use crate::vector::worksheet::{self, WorksheetLanguage};
 use egui::{
     pos2, vec2, Align, CentralPanel, Color32, Context, FontFamily, FontId, Key, Layout, Rect,
     RichText, Rounding, SidePanel, Stroke, TextStyle, TopBottomPanel, Ui,
@@ -71,6 +72,7 @@ pub struct BedPlotterApp {
     pub font_style: FontStyle,
     pub humanizer_enabled: bool,
     pub humanizer_strength: f32,
+    pub worksheet_language: WorksheetLanguage,
 
     // Feature extensions: Hatch Infill
     pub hatch_enabled: bool,
@@ -106,6 +108,155 @@ fn render_handwriting_diagnostics(ui: &mut Ui, lang: Language, text: &str, font_
     }
 }
 
+fn render_custom_handwriting_diagnostics(ui: &mut Ui, lang: Language, text: &str) {
+    let missing = handwriting::missing_chars_custom(text);
+    if !missing.is_empty() {
+        let list: String = missing.iter().collect();
+        ui.label(
+            RichText::new(format!("{} {}", Tr::handwriting_missing(lang), list))
+                .small()
+                .color(Color32::from_rgb(255, 170, 90)),
+        );
+    }
+}
+
+fn worksheet_language_name(language: WorksheetLanguage) -> &'static str {
+    match language {
+        WorksheetLanguage::Russian => "Русский",
+        WorksheetLanguage::English => "English",
+        WorksheetLanguage::Polish => "Polski",
+    }
+}
+
+fn render_handwriting_setup(
+    ui: &mut Ui,
+    app: &mut BedPlotterApp,
+    lang: Language,
+    id_prefix: &str,
+) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new(Tr::worksheet_language(lang))
+                .small()
+                .color(Color32::from_rgb(161, 161, 170)),
+        );
+        egui::ComboBox::from_id_salt(format!("worksheet_language_{id_prefix}"))
+            .selected_text(worksheet_language_name(app.worksheet_language))
+            .width(86.0)
+            .show_ui(ui, |ui| {
+                for language in WorksheetLanguage::ALL {
+                    ui.selectable_value(
+                        &mut app.worksheet_language,
+                        language,
+                        worksheet_language_name(language),
+                    );
+                }
+            });
+        if ui.button(Tr::worksheet_create(lang)).clicked() {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Images", &["png", "jpg", "jpeg"])
+                .pick_file()
+            {
+                match worksheet::import_worksheet(&path, app.worksheet_language) {
+                    Ok(report) => {
+                        let missing: String = report.missing.iter().collect();
+                        app.font_style = FontStyle::CustomHandwriting;
+                        changed = true;
+                        app.status_message = match lang {
+                            Language::Russian => format!(
+                                "Свой шрифт создан и сохранён: {} символов{}",
+                                report.glyphs,
+                                if missing.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!("; пустые клетки: {missing}")
+                                }
+                            ),
+                            Language::English => format!(
+                                "Custom font created and saved: {} glyphs{}",
+                                report.glyphs,
+                                if missing.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!("; empty cells: {missing}")
+                                }
+                            ),
+                        };
+                    }
+                    Err(error) => app.status_message = error,
+                }
+            }
+        }
+        let has_custom = handwriting::has_custom_profile();
+        if ui
+            .add_enabled(has_custom, egui::Button::new(Tr::worksheet_save(lang)))
+            .clicked()
+        {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("JSON", &["json"])
+                .set_file_name("my-handwriting-font.json")
+                .save_file()
+            {
+                match handwriting::save_custom_profile_to(&path) {
+                    Ok(()) => {
+                        app.status_message = match lang {
+                            Language::Russian => format!("Шрифт сохранён: {}", path.display()),
+                            Language::English => format!("Font saved: {}", path.display()),
+                        }
+                    }
+                    Err(error) => app.status_message = error,
+                }
+            }
+        }
+        if ui.button(Tr::worksheet_load(lang)).clicked() {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("JSON", &["json"])
+                .pick_file()
+            {
+                match handwriting::load_custom_profile_from(&path) {
+                    Ok(count) => {
+                        app.font_style = FontStyle::CustomHandwriting;
+                        changed = true;
+                        app.status_message = match lang {
+                            Language::Russian => format!("Шрифт загружен: {count} символов"),
+                            Language::English => format!("Font loaded: {count} glyphs"),
+                        };
+                    }
+                    Err(error) => app.status_message = error,
+                }
+            }
+        }
+    });
+    ui.label(
+        RichText::new(match lang {
+            Language::Russian => {
+                if handwriting::has_custom_profile() {
+                    format!(
+                        "Свой шрифт: {} символов. Распечатайте бланк на 100% A4, заполните по одной букве в клетке и отсканируйте целиком.",
+                        handwriting::custom_profile_char_count()
+                    )
+                } else {
+                    "Распечатайте бланк на 100% A4, заполните по одной букве в клетке, отсканируйте целиком и нажмите «Создать шрифт из бланка…».".to_string()
+                }
+            }
+            Language::English => {
+                if handwriting::has_custom_profile() {
+                    format!(
+                        "Custom font: {} glyphs. Print the worksheet at 100% A4, write one glyph per cell and scan the full page.",
+                        handwriting::custom_profile_char_count()
+                    )
+                } else {
+                    "Print the worksheet at 100% A4, write one glyph per cell, scan the full page and click ‘Create font from worksheet…’.".to_string()
+                }
+            }
+        })
+        .small()
+        .color(Color32::from_rgb(140, 140, 150)),
+    );
+    changed
+}
+
 impl BedPlotterApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         Self::setup_custom_fonts(&cc.egui_ctx);
@@ -117,6 +268,7 @@ impl BedPlotterApp {
 
         let mut vector_doc = VectorDocument::default();
         vector_doc.position = pos2(config.bed_width * 0.5, config.bed_height * 0.5);
+        let _ = handwriting::load_saved_custom_profile();
 
         Self {
             config,
@@ -155,6 +307,7 @@ impl BedPlotterApp {
             font_style: FontStyle::Cursive,
             humanizer_enabled: false,
             humanizer_strength: 0.35,
+            worksheet_language: WorksheetLanguage::Russian,
 
             hatch_enabled: false,
             hatch_angle: 45.0,
@@ -709,9 +862,21 @@ impl BedPlotterApp {
                             app.font_style = FontStyle::MyHandwriting;
                             text_changed = true;
                         }
+                        let has_custom = handwriting::has_custom_profile();
+                        let is_custom = app.font_style == FontStyle::CustomHandwriting;
+                        if ui.add_enabled(has_custom, egui::SelectableLabel::new(is_custom, Tr::font_custom_handwriting(lang))).clicked() && !is_custom {
+                            app.font_style = FontStyle::CustomHandwriting;
+                            text_changed = true;
+                        }
                     });
                     if app.font_style == FontStyle::MyHandwriting {
                         render_handwriting_diagnostics(ui, lang, &app.text_input, app.text_size_mm);
+                    } else if app.font_style == FontStyle::CustomHandwriting {
+                        render_custom_handwriting_diagnostics(ui, lang, &app.text_input);
+                    }
+                    ui.add_space(3.0);
+                    if render_handwriting_setup(ui, app, lang, "prepare") {
+                        text_changed = true;
                     }
 
                     ui.add_space(4.0);
@@ -731,7 +896,7 @@ impl BedPlotterApp {
                     }
 
                     // REAL-TIME INSTANT UPDATE:
-                    let h_str = if app.humanizer_enabled && app.font_style != FontStyle::MyHandwriting { app.humanizer_strength } else { 0.0 };
+                    let h_str = if app.humanizer_enabled && !app.font_style.is_handwriting() { app.humanizer_strength } else { 0.0 };
                     if text_changed {
                         if app.vector_doc.selected_text_data().is_some() {
                             app.vector_doc.update_selected_text(&app.text_input, app.text_size_mm, app.font_style, h_str);
@@ -1066,13 +1231,24 @@ impl BedPlotterApp {
                             app.font_style = FontStyle::MyHandwriting;
                             txt_changed = true;
                         }
+                        let has_custom = handwriting::has_custom_profile();
+                        let is_custom = app.font_style == FontStyle::CustomHandwriting;
+                        if ui.add_enabled(has_custom, egui::SelectableLabel::new(is_custom, Tr::font_custom_handwriting(lang))).clicked() && !is_custom {
+                            app.font_style = FontStyle::CustomHandwriting;
+                            txt_changed = true;
+                        }
                     });
                     if app.font_style == FontStyle::MyHandwriting {
                         render_handwriting_diagnostics(ui, lang, &app.text_input, app.text_size_mm);
+                    } else if app.font_style == FontStyle::CustomHandwriting {
+                        render_custom_handwriting_diagnostics(ui, lang, &app.text_input);
+                    }
+                    if render_handwriting_setup(ui, app, lang, "edit") {
+                        txt_changed = true;
                     }
 
                     if txt_changed {
-                        let h_str = if app.humanizer_enabled && app.font_style != FontStyle::MyHandwriting { app.humanizer_strength } else { 0.0 };
+                        let h_str = if app.humanizer_enabled && !app.font_style.is_handwriting() { app.humanizer_strength } else { 0.0 };
                         app.vector_doc.update_selected_text(&app.text_input, app.text_size_mm, app.font_style, h_str);
                     }
                     ui.add_space(4.0);
@@ -2031,7 +2207,7 @@ impl eframe::App for BedPlotterApp {
                                         };
                                     }
                                     ToolId::Text => {
-                                        let h_str = if self.humanizer_enabled && self.font_style != FontStyle::MyHandwriting { self.humanizer_strength } else { 0.0 };
+                                        let h_str = if self.humanizer_enabled && !self.font_style.is_handwriting() { self.humanizer_strength } else { 0.0 };
                                         if let Some(hit_idx) = self.vector_doc.item_at_bed_pos(pt) {
                                             self.vector_doc.select_item(hit_idx);
                                             self.sync_text_controls_from_selection();
