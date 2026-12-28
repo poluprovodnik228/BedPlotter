@@ -568,9 +568,49 @@ pub fn open_worksheet_for_print(language: WorksheetLanguage) -> Result<PrintOutc
     }
 }
 
+fn sane_config_dir() -> PathBuf {
+    let dir = storage_dir("sane");
+    let dll = dir.join("dll.conf");
+    if !dll.exists() {
+        let _ = fs::write(&dll, "airscan\n");
+    }
+    let conf = dir.join("airscan.conf");
+    if !conf.exists() {
+        let _ = fs::write(&conf, "[devices]\n");
+    }
+    dir
+}
+
+/// Locate the airscan backend installed in the user's Nix profile. The profile
+/// `lib/sane` directory can be shadowed by the sane-backends output, so the
+/// airscan library is loaded explicitly for scanner child processes.
+fn airscan_lib_dir() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    let conf = PathBuf::from(home).join(".nix-profile/etc/sane.d/airscan.conf");
+    let real = fs::canonicalize(conf).ok()?;
+    let root = real.parent()?.parent()?.parent()?;
+    let lib = root.join("lib/sane");
+    (lib.join("libsane-airscan.so.1").exists() || lib.join("libsane-airscan.so").exists()).then_some(lib)
+}
+
+fn scanimage_command() -> Command {
+    let mut command = Command::new("scanimage");
+    command.env("SANE_CONFIG_DIR", sane_config_dir());
+    if let Some(lib) = airscan_lib_dir() {
+        let old = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+        let paths = if old.is_empty() {
+            lib.display().to_string()
+        } else {
+            format!("{}:{old}", lib.display())
+        };
+        command.env("LD_LIBRARY_PATH", paths);
+    }
+    command
+}
+
 /// Scans one A4 page with SANE, imports the glyphs and removes the temporary scan.
 pub fn scan_worksheet_from_scanner(language: WorksheetLanguage) -> Result<ImportReport, String> {
-    let list = match Command::new("scanimage").arg("-L").output() {
+    let list = match scanimage_command().arg("-L").output() {
         Ok(output) => format!(
             "{}\n{}",
             String::from_utf8_lossy(&output.stdout),
@@ -591,7 +631,7 @@ pub fn scan_worksheet_from_scanner(language: WorksheetLanguage) -> Result<Import
     let scan_path = storage_dir("scans").join(format!("worksheet-scan-{}.png", std::process::id()));
     let _ = fs::remove_file(&scan_path);
     let file = fs::File::create(&scan_path).map_err(|e| format!("Не удалось создать файл скана: {e}"))?;
-    let child = Command::new("scanimage")
+    let child = scanimage_command()
         .args(["-d", device, "--format=png", "--resolution=300"])
         .stdout(Stdio::from(file))
         .stderr(Stdio::piped())
