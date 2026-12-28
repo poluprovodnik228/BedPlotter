@@ -238,10 +238,24 @@ impl Tr {
         }
     }
 
+    pub fn worksheet_print(l: Language) -> &'static str {
+        match l {
+            Language::Russian => "1. Распечатать бланк",
+            Language::English => "1. Print worksheet",
+        }
+    }
+
+    pub fn worksheet_scan(l: Language) -> &'static str {
+        match l {
+            Language::Russian => "2. Сканировать и создать шрифт",
+            Language::English => "2. Scan and create font",
+        }
+    }
+
     pub fn worksheet_create(l: Language) -> &'static str {
         match l {
-            Language::Russian => "Создать шрифт из бланка…",
-            Language::English => "Create font from worksheet…",
+            Language::Russian => "Выбрать готовый скан…",
+            Language::English => "Choose scanned image…",
         }
     }
 

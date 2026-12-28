@@ -7,7 +7,7 @@ use crate::vector::font::FontStyle;
 use crate::vector::handwriting;
 use crate::vector::loader::VectorDocument;
 use crate::vector::optimizer::PathOptimizer;
-use crate::vector::worksheet::{self, WorksheetLanguage};
+use crate::vector::worksheet::{self, PrintOutcome, WorksheetLanguage};
 use egui::{
     pos2, vec2, Align, CentralPanel, Color32, Context, FontFamily, FontId, Key, Layout, Rect,
     RichText, Rounding, SidePanel, Stroke, TextStyle, TopBottomPanel, Ui,
@@ -128,6 +128,36 @@ fn worksheet_language_name(language: WorksheetLanguage) -> &'static str {
     }
 }
 
+fn apply_custom_font_report(
+    app: &mut BedPlotterApp,
+    lang: Language,
+    report: worksheet::ImportReport,
+) -> bool {
+    let missing: String = report.missing.iter().collect();
+    app.font_style = FontStyle::CustomHandwriting;
+    app.status_message = match lang {
+        Language::Russian => format!(
+            "Свой шрифт создан и сохранён: {} символов{}",
+            report.glyphs,
+            if missing.is_empty() {
+                String::new()
+            } else {
+                format!("; пустые клетки: {missing}")
+            }
+        ),
+        Language::English => format!(
+            "Custom font created and saved: {} glyphs{}",
+            report.glyphs,
+            if missing.is_empty() {
+                String::new()
+            } else {
+                format!("; empty cells: {missing}")
+            }
+        ),
+    };
+    true
+}
+
 fn render_handwriting_setup(
     ui: &mut Ui,
     app: &mut BedPlotterApp,
@@ -135,6 +165,15 @@ fn render_handwriting_setup(
     id_prefix: &str,
 ) -> bool {
     let mut changed = false;
+    let language = app.worksheet_language;
+    ui.label(
+        RichText::new(match lang {
+            Language::Russian => "1. Распечатайте бланк на A4 в масштабе 100% → 2. Заполните по одной букве в клетке → 3. Отсканируйте страницу целиком.",
+            Language::English => "1. Print the worksheet on A4 at 100% → 2. Write one glyph per cell → 3. Scan the whole page.",
+        })
+        .small()
+        .color(Color32::from_rgb(140, 140, 150)),
+    );
     ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new(Tr::worksheet_language(lang))
@@ -153,41 +192,66 @@ fn render_handwriting_setup(
                     );
                 }
             });
+        if ui.button(Tr::worksheet_print(lang)).clicked() {
+            match worksheet::open_worksheet_for_print(language) {
+                Ok(PrintOutcome::Sent(path)) => {
+                    app.status_message = match lang {
+                        Language::Russian => format!(
+                            "Бланк отправлен на печать: {}. Заполните его и нажмите «Сканировать и создать шрифт».",
+                            path.display()
+                        ),
+                        Language::English => format!(
+                            "Worksheet sent to printer: {}. Fill it and click ‘Scan and create font’.",
+                            path.display()
+                        ),
+                    }
+                }
+                Ok(PrintOutcome::Opened(path)) => {
+                    app.status_message = match lang {
+                        Language::Russian => format!(
+                            "Бланк открыт для печати: {}. Печатайте A4 100%; после заполнения нажмите «Сканировать и создать шрифт».",
+                            path.display()
+                        ),
+                        Language::English => format!(
+                            "Worksheet opened for printing: {}. Print A4 at 100%; then click ‘Scan and create font’.",
+                            path.display()
+                        ),
+                    }
+                }
+                Ok(PrintOutcome::Saved(path)) => {
+                    app.status_message = match lang {
+                        Language::Russian => format!(
+                            "PDF бланка сохранён: {}. Напечатайте его вручную (A4, 100%), заполните и нажмите «Сканировать и создать шрифт».",
+                            path.display()
+                        ),
+                        Language::English => format!(
+                            "Worksheet PDF saved: {}. Print it manually (A4, 100%), fill it and click ‘Scan and create font’.",
+                            path.display()
+                        ),
+                    }
+                }
+                Err(error) => app.status_message = error,
+            }
+        }
+        if ui.button(Tr::worksheet_scan(lang)).clicked() {
+            match worksheet::scan_worksheet_from_scanner(language) {
+                Ok(report) => changed |= apply_custom_font_report(app, lang, report),
+                Err(error) => app.status_message = error,
+            }
+        }
         if ui.button(Tr::worksheet_create(lang)).clicked() {
             if let Some(path) = rfd::FileDialog::new()
                 .add_filter("Images", &["png", "jpg", "jpeg"])
                 .pick_file()
             {
-                match worksheet::import_worksheet(&path, app.worksheet_language) {
-                    Ok(report) => {
-                        let missing: String = report.missing.iter().collect();
-                        app.font_style = FontStyle::CustomHandwriting;
-                        changed = true;
-                        app.status_message = match lang {
-                            Language::Russian => format!(
-                                "Свой шрифт создан и сохранён: {} символов{}",
-                                report.glyphs,
-                                if missing.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!("; пустые клетки: {missing}")
-                                }
-                            ),
-                            Language::English => format!(
-                                "Custom font created and saved: {} glyphs{}",
-                                report.glyphs,
-                                if missing.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!("; empty cells: {missing}")
-                                }
-                            ),
-                        };
-                    }
+                match worksheet::import_worksheet(&path, language) {
+                    Ok(report) => changed |= apply_custom_font_report(app, lang, report),
                     Err(error) => app.status_message = error,
                 }
             }
         }
+    });
+    ui.horizontal_wrapped(|ui| {
         let has_custom = handwriting::has_custom_profile();
         if ui
             .add_enabled(has_custom, egui::Button::new(Tr::worksheet_save(lang)))
@@ -227,33 +291,21 @@ fn render_handwriting_setup(
                 }
             }
         }
+        if has_custom {
+            ui.label(
+                RichText::new(format!(
+                    "{}: {}",
+                    match lang {
+                        Language::Russian => "свой шрифт",
+                        Language::English => "custom font",
+                    },
+                    handwriting::custom_profile_char_count()
+                ))
+                .small()
+                .color(Color32::from_rgb(140, 140, 150)),
+            );
+        }
     });
-    ui.label(
-        RichText::new(match lang {
-            Language::Russian => {
-                if handwriting::has_custom_profile() {
-                    format!(
-                        "Свой шрифт: {} символов. Распечатайте бланк на 100% A4, заполните по одной букве в клетке и отсканируйте целиком.",
-                        handwriting::custom_profile_char_count()
-                    )
-                } else {
-                    "Распечатайте бланк на 100% A4, заполните по одной букве в клетке, отсканируйте целиком и нажмите «Создать шрифт из бланка…».".to_string()
-                }
-            }
-            Language::English => {
-                if handwriting::has_custom_profile() {
-                    format!(
-                        "Custom font: {} glyphs. Print the worksheet at 100% A4, write one glyph per cell and scan the full page.",
-                        handwriting::custom_profile_char_count()
-                    )
-                } else {
-                    "Print the worksheet at 100% A4, write one glyph per cell, scan the full page and click ‘Create font from worksheet…’.".to_string()
-                }
-            }
-        })
-        .small()
-        .color(Color32::from_rgb(140, 140, 150)),
-    );
     changed
 }
 

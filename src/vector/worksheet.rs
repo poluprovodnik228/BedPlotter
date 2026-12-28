@@ -8,7 +8,9 @@
 use super::handwriting::{self, Profile};
 use image::GrayImage;
 use std::collections::VecDeque;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 pub const PAGE_W: f32 = 210.0;
 pub const PAGE_H: f32 = 297.0;
@@ -92,6 +94,17 @@ impl WorksheetLanguage {
         }
         out
     }
+}
+
+const RUSSIAN_PDF: &[u8] = include_bytes!("../../assets/handwriting/glyph-russian-a4-v1.pdf");
+const ENGLISH_PDF: &[u8] = include_bytes!("../../assets/handwriting/glyph-english-a4-v1.pdf");
+const POLISH_PDF: &[u8] = include_bytes!("../../assets/handwriting/glyph-polish-a4-v1.pdf");
+
+#[derive(Debug, Clone)]
+pub enum PrintOutcome {
+    Sent(PathBuf),
+    Opened(PathBuf),
+    Saved(PathBuf),
 }
 
 #[derive(Debug, Clone)]
@@ -517,6 +530,88 @@ pub fn save_custom_to_default() -> Result<(), String> {
     handwriting::save_custom_profile_to_default().map(|_| ())
 }
 
+pub fn worksheet_pdf(language: WorksheetLanguage) -> &'static [u8] {
+    match language {
+        WorksheetLanguage::Russian => RUSSIAN_PDF,
+        WorksheetLanguage::English => ENGLISH_PDF,
+        WorksheetLanguage::Polish => POLISH_PDF,
+    }
+}
+
+fn storage_dir(subdir: &str) -> PathBuf {
+    let base = handwriting::custom_font_path()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join(subdir);
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+/// Writes the embedded print-ready A4 PDF and opens it (or sends it to `lp`).
+pub fn open_worksheet_for_print(language: WorksheetLanguage) -> Result<PrintOutcome, String> {
+    let path = storage_dir("worksheets").join(format!("glyph-{}-a4-v1.pdf", language.code()));
+    fs::write(&path, worksheet_pdf(language)).map_err(|e| format!("Не удалось сохранить бланк: {e}"))?;
+    if let Ok(output) = Command::new("lp").arg(&path).output() {
+        if output.status.success() {
+            return Ok(PrintOutcome::Sent(path));
+        }
+    }
+    match Command::new("xdg-open")
+        .arg(&path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(_) => Ok(PrintOutcome::Opened(path)),
+        Err(_) => Ok(PrintOutcome::Saved(path)),
+    }
+}
+
+/// Scans one A4 page with SANE, imports the glyphs and removes the temporary scan.
+pub fn scan_worksheet_from_scanner(language: WorksheetLanguage) -> Result<ImportReport, String> {
+    let list = match Command::new("scanimage").arg("-L").output() {
+        Ok(output) => format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("SANE scanimage не установлен. Установите sane-backends или выберите скан вручную.".into());
+        }
+        Err(error) => return Err(format!("Не удалось запустить сканер: {error}")),
+    };
+    // Ignore the v4l webcam backend exposed by SANE when no real scanner is configured.
+    let Some(device) = list.lines().find_map(|line| {
+        let name = line.strip_prefix("device `")?.split('\'').next()?;
+        (!name.starts_with("v4l:")).then_some(name)
+    }) else {
+        return Err("SANE не нашёл сканер (доступна только веб-камера или устройств нет). Подключите сканер или выберите готовый скан вручную.".into());
+    };
+    let scan_path = storage_dir("scans").join(format!("worksheet-scan-{}.png", std::process::id()));
+    let _ = fs::remove_file(&scan_path);
+    let file = fs::File::create(&scan_path).map_err(|e| format!("Не удалось создать файл скана: {e}"))?;
+    let child = Command::new("scanimage")
+        .args(["-d", device, "--format=png", "--resolution=300"])
+        .stdout(Stdio::from(file))
+        .stderr(Stdio::piped())
+        .spawn();
+    let output = match child {
+        Ok(child) => child
+            .wait_with_output()
+            .map_err(|e| format!("Ошибка сканирования: {e}"))?,
+        Err(error) => return Err(format!("Не удалось запустить сканер: {error}")),
+    };
+    if !output.status.success() {
+        let _ = fs::remove_file(&scan_path);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Сканер не ответил: {}", stderr.trim()));
+    }
+    let result = import_worksheet(&scan_path, language);
+    let _ = fs::remove_file(&scan_path);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -617,6 +712,9 @@ mod tests {
             if let Ok(svg) = svg {
                 assert!(svg.contains("width=\"210mm\"") && svg.contains("height=\"297mm\""));
             }
+            let pdf = worksheet_pdf(language);
+            assert!(pdf.starts_with(b"%PDF-"), "embedded PDF for {}", language.code());
+            assert!(pdf.len() > 1000);
         }
     }
 

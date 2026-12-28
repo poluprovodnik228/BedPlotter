@@ -99,7 +99,13 @@ Print one of the fixed-cell A4 worksheets at **100% scale**:
 
 Each page has one character per cell, light-gray guides and four solid black corner markers. Write **one character in each cell**, without joining neighbouring cells: lowercase letters between the x-height line and the lower baseline, capitals and tall letters up to the upper guide, descenders below the baseline. Use a dark pen. Scan the whole page without cropping the four corner markers.
 
-In the Text tool choose the worksheet language and click **Create font from worksheet…**, then select the scan. BedPlotter finds the corner markers, separates dark pen ink from the light printed grid, thins the strokes and creates a standalone font for the selected language. Empty/unrecognised cells are listed in the status bar. The new font is saved automatically to the BedPlotter config folder (`handwriting-custom.json`) and is available as **Custom font** after restart.
+In the Text tool choose the worksheet language. The built-in PDFs are embedded in the app:
+
+1. Click **1. Print worksheet** — BedPlotter saves the PDF, sends it to the default printer with `lp` if available, or opens it in the system PDF viewer. Print on A4 at 100% scale.
+2. Fill the cells with dark pen ink and put the page on the scanner.
+3. Click **2. Scan and create font** — BedPlotter runs SANE `scanimage` at 300 dpi and builds the font from the scan. If no scanner is configured, click **Choose scanned image…** and pick a scanned PNG/JPEG file instead.
+
+BedPlotter finds the four black corner markers, separates dark pen ink from the light printed grid, thins the strokes and creates a standalone font for the selected language. Empty/unrecognised cells are listed in the status bar. The new font is saved automatically to the BedPlotter config folder (`handwriting-custom.json`) and is available as **Custom font** after restart. Direct scanning requires SANE (`scanimage`) and a configured scanner; direct printing requires a configured CUPS printer (otherwise the PDF is opened for manual printing).
 
 Use **Save font…** to export the created font as a JSON file and **Load font…** to import it later. The embedded **My handwriting (Polish, test)** style remains as a test profile and is not affected by custom fonts. The other sentence worksheets ([Polish](assets/handwriting/polish-a4-v1.pdf) · [Russian](assets/handwriting/russian-a4-v1.pdf)) are still sample-collection sheets for the traced test profile.
 
