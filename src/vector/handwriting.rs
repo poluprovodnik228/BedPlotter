@@ -779,12 +779,12 @@ mod tests {
     fn profile_contains_both_demo_phrases() {
         assert!(missing_chars("Witaj, świecie!").is_empty());
         assert!(missing_chars("poczekaj.").is_empty());
-        assert!(missing_chars("Późną").contains(&'ó'));
+        assert!(missing_chars("Ból").contains(&'B'));
     }
 
     #[test]
     fn unknown_characters_are_reported_once_in_order() {
-        assert_eq!(missing_chars("Witaj źź"), vec!['ź']);
+        assert_eq!(missing_chars("Witaj qq"), vec!['q']);
     }
 
     #[test]
@@ -799,7 +799,7 @@ mod tests {
 
     #[test]
     fn unsupported_glyph_is_not_silently_substituted() {
-        let with_missing = render_text("Witaj ź", 14.0);
+        let with_missing = render_text("Witaj q", 14.0);
         let without_missing = render_text("Witaj ", 14.0);
         let length = |layers: &[Polyline]| layers.iter().map(Polyline::length).sum::<f32>();
         assert!((length(&with_missing) - length(&without_missing)).abs() < 1e-3);
@@ -995,6 +995,17 @@ mod tests {
     }
 
     #[test]
+    fn renders_all_native_polish_lowercase_letters() {
+        let alphabet = "aąbcćdeęfghijklłmnńoóprsśtuwyzźż";
+        assert!(missing_chars(alphabet).is_empty());
+        for ch in alphabet.chars().chain("CDGJPSW".chars()) {
+            let strokes = render_text(&ch.to_string(), 14.0);
+            assert!(!strokes.is_empty(), "missing strokes for {ch}");
+            assert!(strokes.iter().all(|s| s.length() > 0.0), "empty stroke in {ch}");
+        }
+    }
+
+    #[test]
     fn export_readability_review() {
         use std::{fmt::Write, path::Path};
 
@@ -1004,6 +1015,8 @@ mod tests {
             ("witaj_swiecie", "Witaj, świecie!"), ("poczekaj", "poczekaj."),
             ("sentences", sentences),
             ("readability", "świecie\nWiesz,\npoczekaj."),
+            ("alphabet", "a ą b c ć d e ę f g h i j\nk l ł m n ń o ó p r s ś\nt u w y z ź ż C D G J P S W"),
+            ("coverage", "Samochód czeka.\nCzesia czeka na przystanku.\nJutro będzie padać.\nPóźną jesienią Grześ czyta.\nWsiadam do pociągu, a Dżem z wiśni pachnie."),
             ("a", "a"),
             ("czeka", "czeka"), ("posluchaj", "posłuchaj"), ("schowal", "schował"),
         ] {
