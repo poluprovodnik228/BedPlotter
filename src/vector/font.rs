@@ -7,6 +7,7 @@ pub enum FontStyle {
     #[default]
     TechnicalGost,
     Cursive,
+    MyHandwriting,
 }
 
 /// A built-in Single-Line (Stroke) Vector Font for pen plotters.
@@ -24,6 +25,9 @@ impl StrokeFont {
     /// Generate vector polylines for a multi-line string of text with specified FontStyle.
     /// `font_size_mm` specifies capital letter height in mm.
     pub fn render_text_styled(text: &str, font_size_mm: f32, style: FontStyle) -> Vec<Polyline> {
+        if style == FontStyle::MyHandwriting {
+            return super::handwriting::render_text(text, font_size_mm);
+        }
         let font_size_mm = font_size_mm.max(0.5);
         let char_w = font_size_mm * 0.65;
         let char_h = font_size_mm;
@@ -33,6 +37,7 @@ impl StrokeFont {
         let slant = match style {
             FontStyle::TechnicalGost => 0.0_f32,
             FontStyle::Cursive => 0.268_f32, // ~15° cursive italic shear
+            FontStyle::MyHandwriting => 0.0_f32,
         };
 
         let mut all_polylines = Vec::new();
