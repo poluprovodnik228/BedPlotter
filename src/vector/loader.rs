@@ -121,7 +121,7 @@ impl VectorItem {
         humanizer_strength: f32,
     ) {
         let mut polylines = StrokeFont::render_text_styled(text, font_size_mm, style);
-        if humanizer_strength > 0.001 && !polylines.is_empty() {
+        if humanizer_strength > 0.001 && !polylines.is_empty() && style != FontStyle::MyHandwriting {
             polylines = Humanizer::humanize_polylines(&polylines, humanizer_strength);
         }
         VectorDocument::normalize_and_center_cartesian(&mut polylines);
@@ -739,7 +739,7 @@ impl VectorDocument {
         humanizer_strength: f32,
     ) {
         let mut polylines = StrokeFont::render_text_styled(text, font_size_mm, style);
-        if humanizer_strength > 0.001 && !polylines.is_empty() {
+        if humanizer_strength > 0.001 && !polylines.is_empty() && style != FontStyle::MyHandwriting {
             polylines = Humanizer::humanize_polylines(&polylines, humanizer_strength);
         }
         Self::normalize_and_center_cartesian(&mut polylines);

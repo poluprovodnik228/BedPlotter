@@ -731,7 +731,7 @@ impl BedPlotterApp {
                     }
 
                     // REAL-TIME INSTANT UPDATE:
-                    let h_str = if app.humanizer_enabled { app.humanizer_strength } else { 0.0 };
+                    let h_str = if app.humanizer_enabled && app.font_style != FontStyle::MyHandwriting { app.humanizer_strength } else { 0.0 };
                     if text_changed {
                         if app.vector_doc.selected_text_data().is_some() {
                             app.vector_doc.update_selected_text(&app.text_input, app.text_size_mm, app.font_style, h_str);
@@ -1072,7 +1072,7 @@ impl BedPlotterApp {
                     }
 
                     if txt_changed {
-                        let h_str = if app.humanizer_enabled { app.humanizer_strength } else { 0.0 };
+                        let h_str = if app.humanizer_enabled && app.font_style != FontStyle::MyHandwriting { app.humanizer_strength } else { 0.0 };
                         app.vector_doc.update_selected_text(&app.text_input, app.text_size_mm, app.font_style, h_str);
                     }
                     ui.add_space(4.0);
@@ -2041,7 +2041,7 @@ impl eframe::App for BedPlotterApp {
                                         };
                                     }
                                     ToolId::Text => {
-                                        let h_str = if self.humanizer_enabled { self.humanizer_strength } else { 0.0 };
+                                        let h_str = if self.humanizer_enabled && self.font_style != FontStyle::MyHandwriting { self.humanizer_strength } else { 0.0 };
                                         if let Some(hit_idx) = self.vector_doc.item_at_bed_pos(pt) {
                                             self.vector_doc.select_item(hit_idx);
                                             self.sync_text_controls_from_selection();
