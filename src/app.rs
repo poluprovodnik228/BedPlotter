@@ -4,6 +4,7 @@ use crate::config::PrinterProfile;
 use crate::gcode::preview::GcodePreview;
 use crate::i18n::{Language, Tr};
 use crate::vector::font::FontStyle;
+use crate::vector::handwriting;
 use crate::vector::loader::VectorDocument;
 use crate::vector::optimizer::PathOptimizer;
 use egui::{
@@ -79,6 +80,30 @@ pub struct BedPlotterApp {
 
     // Feature extensions: Multipass
     pub multipass_count: usize,
+}
+
+fn render_handwriting_diagnostics(ui: &mut Ui, lang: Language, text: &str, font_size_mm: f32) {
+    let missing = handwriting::missing_chars(text);
+    if !missing.is_empty() {
+        let list: String = missing.iter().collect();
+        ui.label(
+            RichText::new(format!("{} {}", Tr::handwriting_missing(lang), list))
+                .small()
+                .color(Color32::from_rgb(255, 170, 90)),
+        );
+    }
+    let unsupported = handwriting::layout_report(text, font_size_mm).unsupported_joins();
+    if !unsupported.is_empty() {
+        let pairs: Vec<String> = unsupported
+            .iter()
+            .map(|(from, to)| format!("{from}–{to}"))
+            .collect();
+        ui.label(
+            RichText::new(format!("{} {}", Tr::handwriting_unsupported(lang), pairs.join(", ")))
+                .small()
+                .color(Color32::from_rgb(255, 120, 120)),
+        );
+    }
 }
 
 impl BedPlotterApp {
@@ -685,6 +710,9 @@ impl BedPlotterApp {
                             text_changed = true;
                         }
                     });
+                    if app.font_style == FontStyle::MyHandwriting {
+                        render_handwriting_diagnostics(ui, lang, &app.text_input, app.text_size_mm);
+                    }
 
                     ui.add_space(4.0);
                     // Organic Hand-drawn Humanizer
@@ -1039,6 +1067,9 @@ impl BedPlotterApp {
                             txt_changed = true;
                         }
                     });
+                    if app.font_style == FontStyle::MyHandwriting {
+                        render_handwriting_diagnostics(ui, lang, &app.text_input, app.text_size_mm);
+                    }
 
                     if txt_changed {
                         let h_str = if app.humanizer_enabled { app.humanizer_strength } else { 0.0 };

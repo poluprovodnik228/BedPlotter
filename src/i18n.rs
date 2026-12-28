@@ -224,6 +224,20 @@ impl Tr {
         }
     }
 
+    pub fn handwriting_missing(l: Language) -> &'static str {
+        match l {
+            Language::Russian => "Нет в профиле почерка:",
+            Language::English => "Missing from handwriting profile:",
+        }
+    }
+
+    pub fn handwriting_unsupported(l: Language) -> &'static str {
+        match l {
+            Language::Russian => "Не удалось соединить без ручного стыка:",
+            Language::English => "Cannot join without a manual bridge:",
+        }
+    }
+
     pub fn text_label(l: Language) -> &'static str {
         match l {
             Language::Russian => "Текст:",
