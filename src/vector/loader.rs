@@ -1,6 +1,7 @@
 use super::font::{FontStyle, StrokeFont};
 use super::hatch::HatchGenerator;
 use super::humanizer::Humanizer;
+use super::optimizer::PathOptimizer;
 use egui::{pos2, Pos2, Rect};
 use std::f32::consts::PI;
 use std::fs;
@@ -878,6 +879,25 @@ impl VectorDocument {
             .collect()
     }
 
+    /// Polylines for preview/export. Personal handwriting strokes keep their
+    /// authored order and direction; other items may still use path optimization.
+    pub fn get_transformed_polylines_for_plot(&self, optimize_others: bool) -> Vec<Polyline> {
+        let mut out = Vec::new();
+        for item in &self.items {
+            let raw = item.get_transformed_polylines();
+            let protect = item
+                .text_data
+                .as_ref()
+                .is_some_and(|data| data.style == FontStyle::MyHandwriting);
+            if optimize_others && !protect {
+                out.extend(PathOptimizer::optimize(raw));
+            } else {
+                out.extend(raw);
+            }
+        }
+        out
+    }
+
     /// Calculate bounding box in Bed coordinates (selected item if any, otherwise all items)
     pub fn bounding_box(&self) -> Option<Rect> {
         if let Some(item) = self.selected_item() {
@@ -1000,5 +1020,23 @@ mod tests {
         doc.merge_all();
         assert_eq!(doc.items.len(), 1);
         assert_eq!(doc.items[0].name, "Сгруппированная модель (Merge)");
+    }
+
+    #[test]
+    fn test_handwriting_keeps_order_direction_in_mixed_document() {
+        let mut doc = VectorDocument::default();
+        doc.add_text_at("Witaj", 12.0, pos2(40.0, 60.0), FontStyle::MyHandwriting, 0.0);
+        doc.add_text_at("AB", 12.0, pos2(90.0, 60.0), FontStyle::TechnicalGost, 0.0);
+        assert_eq!(doc.items.len(), 2);
+
+        let hw_expected = doc.items[0].get_transformed_polylines();
+        let plain_count = doc.items[1].get_transformed_polylines().len();
+        assert!(hw_expected.len() > 2);
+
+        let plotted = doc.get_transformed_polylines_for_plot(true);
+        assert_eq!(plotted.len(), hw_expected.len() + plain_count);
+        for (got, expected) in plotted.iter().zip(hw_expected.iter()) {
+            assert_eq!(got.points, expected.points);
+        }
     }
 }

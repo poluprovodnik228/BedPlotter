@@ -1364,12 +1364,7 @@ impl BedPlotterApp {
             && self.cached_opt_version == self.vector_doc.version
             && self.doc_version == self.vector_doc.version;
         if !is_valid {
-            let raw_polylines = self.vector_doc.get_transformed_polylines();
-            let opt = if self.optimize_paths {
-                PathOptimizer::optimize(raw_polylines)
-            } else {
-                raw_polylines
-            };
+            let opt = self.vector_doc.get_transformed_polylines_for_plot(self.optimize_paths);
             self.cached_opt_paths = Some(opt);
             self.cached_opt_version = self.vector_doc.version;
             self.doc_version = self.vector_doc.version;
@@ -1524,12 +1519,7 @@ impl BedPlotterApp {
             .set_file_name("plot.gcode")
             .save_file()
         {
-            let raw_polylines = self.vector_doc.get_transformed_polylines();
-            let polylines = if self.optimize_paths {
-                PathOptimizer::optimize(raw_polylines)
-            } else {
-                raw_polylines
-            };
+            let polylines = self.vector_doc.get_transformed_polylines_for_plot(self.optimize_paths);
             let gcode_text = crate::gcode::generator::GcodeGenerator::generate_with_multipass(
                 &polylines,
                 &self.config,
