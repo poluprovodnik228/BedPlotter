@@ -994,4 +994,36 @@ mod tests {
         assert_eq!(render_text("a", 14.0).len(), 1);
     }
 
+    #[test]
+    fn export_readability_review() {
+        use std::{fmt::Write, path::Path};
+
+        let Ok(dir) = std::env::var("HANDWRITING_REVIEW_DIR") else { return };
+        let sentences = "Wiesz, co jesz i co pijesz!\nWiesz, co czujesz i co powiesz!\nWiesz, kto to kupi i kto to zje!\nWiesz, jak to jest i co czujesz!\nWiesz, co tu jest i kto tu czeka!";
+        for (name, text) in [
+            ("witaj_swiecie", "Witaj, świecie!"), ("poczekaj", "poczekaj."),
+            ("sentences", sentences),
+            ("readability", "świecie\nWiesz,\npoczekaj."),
+            ("a", "a"),
+            ("czeka", "czeka"), ("posluchaj", "posłuchaj"), ("schowal", "schował"),
+        ] {
+            let (strokes, report) = render_layout(text, 20.0);
+            let (mut x0, mut x1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+            for p in strokes.iter().flat_map(|s| &s.points) {
+                (x0, x1, y0, y1) = (x0.min(p.x), x1.max(p.x), y0.min(p.y), y1.max(p.y));
+            }
+            let (w, h) = (x1 - x0 + 6.0, y1 - y0 + 6.0);
+            let mut svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.3}mm\" height=\"{h:.3}mm\" viewBox=\"0 0 {w:.3} {h:.3}\"><rect width=\"100%\" height=\"100%\" fill=\"white\"/><g fill=\"none\" stroke=\"#111\" stroke-width=\"0.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n");
+            for stroke in &strokes {
+                svg.push_str("<polyline points=\"");
+                for p in &stroke.points {
+                    write!(svg, "{:.3},{:.3} ", p.x - x0 + 3.0, y1 - p.y + 3.0).unwrap();
+                }
+                svg.push_str("\"/>\n");
+            }
+            svg.push_str("</g></svg>");
+            std::fs::write(Path::new(&dir).join(format!("{name}.svg")), svg).unwrap();
+            eprintln!("{name}: {} paths, {:?}", strokes.len(), report.unsupported_joins());
+        }
+    }
 }
