@@ -252,6 +252,13 @@ impl Tr {
         }
     }
 
+    pub fn worksheet_find_scanner(l: Language) -> &'static str {
+        match l {
+            Language::Russian => "Найти сканер",
+            Language::English => "Find scanner",
+        }
+    }
+
     pub fn worksheet_create(l: Language) -> &'static str {
         match l {
             Language::Russian => "Выбрать готовый скан…",

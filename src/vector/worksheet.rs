@@ -9,8 +9,11 @@ use super::handwriting::{self, Profile};
 use image::GrayImage;
 use std::collections::VecDeque;
 use std::fs;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 pub const PAGE_W: f32 = 210.0;
 pub const PAGE_H: f32 = 297.0;
@@ -608,44 +611,214 @@ fn scanimage_command() -> Command {
     command
 }
 
-/// Scans one A4 page with SANE, imports the glyphs and removes the temporary scan.
-pub fn scan_worksheet_from_scanner(language: WorksheetLanguage) -> Result<ImportReport, String> {
-    let list = match scanimage_command().arg("-L").output() {
-        Ok(output) => format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err("SANE scanimage не установлен. Установите sane-backends или выберите скан вручную.".into());
+fn parse_sane_scanners(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let name = line.strip_prefix("device `")?.split('\'').next()?;
+            (!name.starts_with("v4l:")).then(|| name.to_string())
+        })
+        .collect()
+}
+
+fn sane_scanners() -> Result<Vec<String>, String> {
+    let output = scanimage_command()
+        .arg("-L")
+        .output()
+        .map_err(|error| format!("SANE scanimage не запущен: {error}"))?;
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(parse_sane_scanners(&text))
+}
+
+fn tcp_open(ip: &str, port: u16) -> Option<TcpStream> {
+    let addr: SocketAddr = format!("{ip}:{port}").parse().ok()?;
+    TcpStream::connect_timeout(&addr, Duration::from_millis(220)).ok()
+}
+
+/// Checks whether an eSCL scanner capability endpoint responds on this port.
+fn probe_escl_port(ip: &str, port: u16) -> Option<String> {
+    let mut stream = tcp_open(ip, port)?;
+    stream.set_read_timeout(Some(Duration::from_millis(500))).ok()?;
+    stream.set_write_timeout(Some(Duration::from_millis(300))).ok()?;
+    let request = format!(
+        "GET /eSCL/ScannerCapabilities HTTP/1.1\r\nHost: {ip}:{port}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut response = Vec::new();
+    let mut buffer = [0u8; 1024];
+    for _ in 0..3 {
+        match stream.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => response.extend_from_slice(&buffer[..n]),
         }
-        Err(error) => return Err(format!("Не удалось запустить сканер: {error}")),
-    };
-    // Ignore the v4l webcam backend exposed by SANE when no real scanner is configured.
-    let Some(device) = list.lines().find_map(|line| {
-        let name = line.strip_prefix("device `")?.split('\'').next()?;
-        (!name.starts_with("v4l:")).then_some(name)
-    }) else {
-        return Err("SANE не нашёл сканер (доступна только веб-камера или устройств нет). Подключите сканер или выберите готовый скан вручную.".into());
-    };
-    let scan_path = storage_dir("scans").join(format!("worksheet-scan-{}.png", std::process::id()));
-    let _ = fs::remove_file(&scan_path);
-    let file = fs::File::create(&scan_path).map_err(|e| format!("Не удалось создать файл скана: {e}"))?;
-    let child = scanimage_command()
+        if response.len() >= 2048 {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(&response);
+    is_escl_response(&text).then(|| format!("http://{ip}:{port}/eSCL"))
+}
+
+fn is_escl_response(text: &str) -> bool {
+    let status_ok = text.lines().next().is_some_and(|line| line.contains(" 200 "));
+    let is_escl = text.contains("ScannerCapabilities") || text.contains("eSCL") || text.contains("scan:");
+    status_ok && is_escl
+}
+
+fn probe_escl_host(ip: &str) -> Option<String> {
+    for port in [80u16, 8080u16] {
+        if let Some(url) = probe_escl_port(ip, port) {
+            return Some(url);
+        }
+    }
+    // eSCL also often runs on HTTPS; use curl only when port 443 is open.
+    if tcp_open(ip, 443).is_some() {
+        let url = format!("https://{ip}/eSCL");
+        let output = Command::new("curl")
+            .args(["-k", "-sS", "--max-time", "2", &format!("{url}/ScannerCapabilities")])
+            .output()
+            .ok()?;
+        if output.status.success()
+            && (output.stdout.windows(20).any(|w| w == b"ScannerCapabilities")
+                || output.stdout.windows(4).any(|w| w == b"eSCL")
+                || output.stdout.windows(5).any(|w| w == b"scan:"))
+        {
+            return Some(url);
+        }
+    }
+    None
+}
+
+fn local_ipv4_subnets() -> Vec<String> {
+    let mut ips = Vec::new();
+    if let Ok(output) = Command::new("ip").args(["-4", "-o", "addr", "show", "scope", "global"]).output() {
+        let text = String::from_utf8_lossy(&output.stdout);
+        for line in text.lines() {
+            let Some(pos) = line.split_whitespace().position(|token| token == "inet") else { continue };
+            let Some(cidr) = line.split_whitespace().nth(pos + 1) else { continue };
+            let Some(ip) = cidr.split('/').next() else { continue };
+            ips.push(ip.to_string());
+        }
+    }
+    if ips.is_empty() {
+        if let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") {
+            if socket.connect("8.8.8.8:80").is_ok() {
+                if let Ok(addr) = socket.local_addr() {
+                    if let std::net::IpAddr::V4(ip) = addr.ip() {
+                        ips.push(ip.to_string());
+                    }
+                }
+            }
+        }
+    }
+    ips
+}
+
+fn local_ipv4_targets() -> Vec<String> {
+    let mut targets = Vec::new();
+    for ip in local_ipv4_subnets() {
+        let octets: Vec<u8> = ip.split('.').filter_map(|part| part.parse().ok()).collect();
+        if octets.len() != 4 {
+            continue;
+        }
+        for last in 1..=254u8 {
+            if octets[3] == last {
+                continue;
+            }
+            targets.push(format!("{}.{}.{}.{}", octets[0], octets[1], octets[2], last));
+        }
+    }
+    targets.sort();
+    targets.dedup();
+    targets
+}
+
+fn discover_lan_escl() -> Option<(String, String)> {
+    let targets = local_ipv4_targets();
+    if targets.is_empty() {
+        return None;
+    }
+    // Probe a /24 in parallel; this takes one TCP timeout even for an empty subnet.
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = targets
+            .into_iter()
+            .map(|ip| scope.spawn(move || probe_escl_host(&ip).map(|url| (ip, url))))
+            .collect();
+        handles.into_iter().find_map(|handle| handle.join().ok().flatten())
+    })
+}
+
+fn configure_airscan_device(url: &str) -> Result<(), String> {
+    let dir = sane_config_dir();
+    fs::write(dir.join("dll.conf"), "airscan\n").map_err(|e| format!("Не удалось записать dll.conf: {e}"))?;
+    let conf = format!("[devices]\n\"BedPlotter LAN scanner\" = {url}\n");
+    fs::write(dir.join("airscan.conf"), conf).map_err(|e| format!("Не удалось записать airscan.conf: {e}"))
+}
+
+fn resolve_scanner_device() -> Result<String, String> {
+    if let Ok(devices) = sane_scanners() {
+        if let Some(device) = devices.first() {
+            return Ok(device.clone());
+        }
+    }
+    let (ip, url) = discover_lan_escl().ok_or_else(|| {
+        "Сканер не найден: проверьте, что HP включён и подключён к той же сети. Можно выбрать готовый скан вручную.".to_string()
+    })?;
+    configure_airscan_device(&url)?;
+    let devices = sane_scanners()?;
+    devices
+        .first()
+        .cloned()
+        .ok_or_else(|| format!("Найден eSCL-принтер {ip}, но SANE не смог его подключить. Проверьте airscan.conf."))
+}
+
+/// Finds an available scanner (SANE or LAN eSCL), updates airscan config if needed.
+pub fn discover_scanner() -> Result<String, String> {
+    resolve_scanner_device()
+}
+
+fn perform_scan(device: &str, scan_path: &Path) -> Result<(), String> {
+    let _ = fs::remove_file(scan_path);
+    let file = fs::File::create(scan_path).map_err(|e| format!("Не удалось создать файл скана: {e}"))?;
+    let output = scanimage_command()
         .args(["-d", device, "--format=png", "--resolution=300"])
         .stdout(Stdio::from(file))
         .stderr(Stdio::piped())
-        .spawn();
-    let output = match child {
-        Ok(child) => child
-            .wait_with_output()
-            .map_err(|e| format!("Ошибка сканирования: {e}"))?,
-        Err(error) => return Err(format!("Не удалось запустить сканер: {error}")),
-    };
+        .spawn()
+        .map_err(|e| format!("Не удалось запустить сканер: {e}"))?
+        .wait_with_output()
+        .map_err(|e| format!("Ошибка сканирования: {e}"))?;
     if !output.status.success() {
-        let _ = fs::remove_file(&scan_path);
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("Сканер не ответил: {}", stderr.trim()));
+    }
+    Ok(())
+}
+
+/// Scans one A4 page with SANE, imports the glyphs and removes the temporary scan.
+pub fn scan_worksheet_from_scanner(language: WorksheetLanguage) -> Result<ImportReport, String> {
+    let scan_path = storage_dir("scans").join(format!("worksheet-scan-{}.png", std::process::id()));
+    let mut device = resolve_scanner_device()?;
+    let mut scanned = perform_scan(&device, &scan_path);
+    if scanned.is_err() {
+        // The configured address may be stale after a DHCP change: rediscover and retry once.
+        if let Some((_ip, url)) = discover_lan_escl() {
+            if configure_airscan_device(&url).is_ok() {
+                if let Ok(new_device) = resolve_scanner_device() {
+                    if new_device != device {
+                        device = new_device;
+                        scanned = perform_scan(&device, &scan_path);
+                    }
+                }
+            }
+        }
+    }
+    if let Err(error) = scanned {
+        let _ = fs::remove_file(&scan_path);
+        return Err(error);
     }
     let result = import_worksheet(&scan_path, language);
     let _ = fs::remove_file(&scan_path);
@@ -756,6 +929,27 @@ mod tests {
             assert!(pdf.starts_with(b"%PDF-"), "embedded PDF for {}", language.code());
             assert!(pdf.len() > 1000);
         }
+    }
+
+    #[test]
+    fn sane_device_list_skips_webcam() {
+        let text = "device `v4l:/dev/video0' is a Noname camera\ndevice `airscan:e0:HP Smart Tank' is a eSCL HP Smart Tank ip=192.168.100.159\n";
+        assert_eq!(parse_sane_scanners(text), vec!["airscan:e0:HP Smart Tank"]);
+    }
+
+    #[test]
+    fn recognizes_escl_capabilities_response() {
+        let ok = "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\n\r\n<scan:ScannerCapabilities></scan:ScannerCapabilities>";
+        assert!(is_escl_response(ok));
+        assert!(!is_escl_response("HTTP/1.1 404 Not Found\r\n\r\n<html>Not found</html>"));
+        assert!(!is_escl_response("HTTP/1.1 200 OK\r\n\r\n<html>Router page</html>"));
+    }
+
+    #[test]
+    #[ignore]
+    fn discovers_real_network_scanner() {
+        let found = discover_scanner().expect("scanner");
+        eprintln!("found scanner: {found}");
     }
 
     #[test]

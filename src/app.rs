@@ -239,6 +239,15 @@ fn render_handwriting_setup(
                 Err(error) => app.status_message = error,
             }
         }
+        if ui.button(Tr::worksheet_find_scanner(lang)).clicked() {
+            app.status_message = match worksheet::discover_scanner() {
+                Ok(device) => match lang {
+                    Language::Russian => format!("Найден сканер: {device}"),
+                    Language::English => format!("Scanner found: {device}"),
+                },
+                Err(error) => error,
+            };
+        }
         if ui.button(Tr::worksheet_create(lang)).clicked() {
             if let Some(path) = rfd::FileDialog::new()
                 .add_filter("Images", &["png", "jpg", "jpeg"])
