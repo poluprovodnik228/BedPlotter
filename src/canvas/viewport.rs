@@ -107,10 +107,9 @@ impl Viewport {
 
         let mut has_out_of_bounds = false;
 
-        // Clean white primary (#f4f4f5) / error red (#ef4444)
-        let line_color = Color32::from_rgb(244, 244, 245);
+        let line_color = Color32::BLACK;
         let warn_color = Color32::from_rgb(239, 68, 68);
-        let dim_color = Color32::from_rgb(50, 50, 54);
+        let dim_color = Color32::from_rgb(155, 155, 160);
         let travel_color = Color32::from_rgba_unmultiplied(59, 130, 246, 120);
 
         let total_segs: usize = transformed.iter().map(|p| p.points.len().saturating_sub(1)).sum();
@@ -218,7 +217,7 @@ impl Viewport {
                     egui::Align2::CENTER_TOP,
                     dim_text,
                     egui::FontId::monospace(10.0),
-                    Color32::from_rgb(161, 161, 170), // #a1a1aa
+                    Color32::from_rgb(82, 82, 91), // readable on the light bed
                 );
 
                 // Center anchor crosshair
@@ -298,12 +297,7 @@ impl Viewport {
 
         let bed_screen_rect = Rect::from_two_pos(p_tl, p_br);
 
-        // Bed background: dark surface #141416
-        painter.rect_filled(
-            bed_screen_rect,
-            0.0,
-            Color32::from_rgb(20, 20, 23),
-        );
+        painter.rect_filled(bed_screen_rect, 0.0, Color32::from_rgb(248, 248, 250));
 
         // Bed outline: 1px solid #3b82f6 as requested
         painter.rect_stroke(
@@ -317,12 +311,12 @@ impl Viewport {
         let stroke_10mm = Stroke::new(
             0.5_f32,
             if self.zoom >= 1.5 {
-                Color32::from_rgb(39, 39, 42) // #27272a
+                Color32::from_rgb(222, 222, 228)
             } else {
-                Color32::from_rgb(30, 30, 33)
+                Color32::from_rgb(233, 233, 238)
             },
         );
-        let stroke_50mm = Stroke::new(1.0_f32, Color32::from_rgb(63, 63, 70)); // #3f3f46
+        let stroke_50mm = Stroke::new(1.0_f32, Color32::from_rgb(193, 193, 202));
 
         // Vertical lines (X)
         let mut x = 10.0;
