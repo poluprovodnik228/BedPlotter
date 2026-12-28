@@ -22,6 +22,7 @@ const MIN_FORWARD: f32 = 0.20;
 const DIRECT_JOIN_XH: f32 = 0.002;
 const LIFT_COST: f32 = 3.4;
 const VARIATION_TOLERANCE: f32 = 0.03;
+const GEOMETRY_VARIATION: f32 = 0.02;
 
 #[derive(Debug, Deserialize)]
 struct Profile {
@@ -405,6 +406,56 @@ fn variation_tie(word_index: usize, char_index: usize, variant: usize) -> u64 {
     x & 0xFFFF_FFFF
 }
 
+fn vary_word(strokes: &mut [Vec<Pos2>], mut cuts: Vec<f32>, baseline_y: f32, word_index: usize) {
+    let sample = |i, channel| 2.0 * (variation_tie(word_index, i, channel) as f32 / u32::MAX as f32) - 1.0;
+    let height = 1.0 + GEOMETRY_VARIATION * sample(0, 1);
+    let (left, right) = strokes.iter().flatten().fold((f32::INFINITY, f32::NEG_INFINITY), |(l, r), p| {
+        (l.min(p.x), r.max(p.x))
+    });
+    cuts.retain(|&x| x > left && x < right);
+    cuts.dedup();
+    let mut knots = vec![(left, 0.0)];
+    if left < right {
+        for (i, x) in cuts.into_iter().chain([right]).enumerate() {
+            let (last_x, offset) = *knots.last().unwrap();
+            knots.push((x, offset + (x - last_x) * (0.5 * GEOMETRY_VARIATION * sample(i, 2))));
+        }
+        // Removing the mean strain pins both ink edges without exceeding the variation limit.
+        let drift = knots.last().unwrap().1 / (right - left);
+        for (x, offset) in &mut knots {
+            *offset -= (*x - left) * drift;
+        }
+        knots.last_mut().unwrap().1 = 0.0;
+    }
+
+    for path in strokes.iter_mut().filter(|s| !s.is_empty()) {
+        let original = std::mem::take(path);
+        path.reserve(original.len());
+        let map = |p: Pos2| {
+            let i = knots.partition_point(|&(x, _)| x < p.x);
+            let offset = if i == 0 { 0.0 } else {
+                let (l, a) = knots[i - 1];
+                let (r, b) = knots[i];
+                a + (b - a) * ((p.x - l) / (r - l))
+            };
+            pos2(p.x + offset, baseline_y + (p.y - baseline_y) * height)
+        };
+        path.push(map(original[0]));
+        for pair in original.windows(2) {
+            let [a, b] = [pair[0], pair[1]];
+            let lo = knots.partition_point(|&(x, _)| x <= a.x.min(b.x));
+            let hi = knots.partition_point(|&(x, _)| x < a.x.max(b.x));
+            // Split at each bend so the same continuous map applies to strokes and bridges.
+            for j in lo..hi {
+                let (x, offset) = knots[if a.x < b.x { j } else { hi - 1 - (j - lo) }];
+                let y = a.y + (b.y - a.y) * ((x - a.x) / (b.x - a.x));
+                path.push(pos2(x + offset, baseline_y + (y - baseline_y) * height));
+            }
+            path.push(map(b));
+        }
+    }
+}
+
 fn choose_variants(chars: &[char], word_index: usize, p: &Profile) -> Option<Vec<usize>> {
     let candidates: Vec<Vec<usize>> = chars
         .iter()
@@ -492,6 +543,8 @@ fn place_word(
         return 0.0;
     };
 
+    let first_word_stroke = strokes.len();
+    let mut variation_cuts = Vec::new();
     let mut cursor_x = start_x;
     let mut prev_variant: Option<usize> = None;
     let mut previous_exit: Option<ExitEndpoint> = None;
@@ -507,6 +560,9 @@ fn place_word(
             let fit = profile_pair(prev_vi, vi);
             cursor_x += (prev.width + fit.delta) * scale;
             pair_fit = Some(fit);
+            if previous_char.is_some_and(char::is_alphabetic) && ch.is_alphabetic() {
+                variation_cuts.push(cursor_x);
+            }
         }
 
         let first_stroke = strokes.len();
@@ -586,6 +642,9 @@ fn place_word(
         prev_variant = Some(vi);
     }
 
+    if chars.iter().any(|ch| ch.is_alphabetic()) {
+        vary_word(&mut strokes[first_word_stroke..], variation_cuts, baseline_y, word_index);
+    }
     let last_width = chosen.last().map(|&vi| p.variants[vi].width).unwrap_or(0.0);
     cursor_x - start_x + last_width * scale
 }
@@ -886,6 +945,22 @@ mod tests {
         let (strokes, report) = render_layout("ie", 14.0);
         assert_eq!(report.joins[0].status, JoinStatus::Joined);
         assert_eq!(strokes.len(), 2, "the i dot stays off the joined polyline");
+    }
+
+    #[test]
+    fn word_variation_is_bounded_and_keeps_paths_continuous() {
+        let original = vec![vec![pos2(0.0, 0.0), pos2(10.0, 5.0), pos2(0.0, 10.0)], vec![]];
+        let mut varied = original.clone();
+        vary_word(&mut varied, vec![3.0, 7.0], 0.0, 1);
+        assert!(varied[1].is_empty());
+        let xs: Vec<_> = varied[0].iter().map(|p| p.x).collect();
+        assert_eq!((xs[0], xs[3], xs[6]), (0.0, 10.0, 0.0));
+        assert_eq!(&xs[1..3], &[xs[5], xs[4]]);
+        assert_ne!(&xs[1..3], &[3.0, 7.0]);
+        for (warped, original) in xs[..4].windows(2).zip([3.0, 4.0, 3.0]) {
+            assert!(((warped[1] - warped[0]) / original - 1.0).abs() <= GEOMETRY_VARIATION + 1e-6);
+        }
+        assert!((varied[0][6].y / 10.0 - 1.0).abs() <= GEOMETRY_VARIATION + 1e-6);
     }
 
     #[test]
