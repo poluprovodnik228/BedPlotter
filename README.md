@@ -95,6 +95,14 @@ Scan the whole sheet at 300 dpi in grayscale or color without cropping the four 
 
 These worksheets are for collecting samples only. BedPlotter does not import scans or generate handwriting from them yet.
 
+### My handwriting mode (prototype)
+
+The Text tool has a **My handwriting (Polish)** style. It builds words from pen strokes traced from the scanned Polish sheet. It checks distances between neighbouring stroke segments and only adds short bridges that clear the nearby strokes. Bounding boxes may overlap without the letters touching. Some letters have several scanned variants; close matches can alternate deterministically. Local width and spacing, and each word's height, also vary by up to 2% without changing the word's overall width or breaking its strokes. The profile is stored in [profile.json](assets/handwriting/profile.json).
+
+Current coverage: `W a c e h i j k o p s t u w z ł ś`, punctuation `. , !`, and spaces. Missing characters are skipped and listed below the font selector. If two letters cannot be connected without distorting their shapes, they stay separate and the pair is listed as unsupported. Separate letters can sit closer if there's enough clearance between their strokes; word spaces are unchanged. Handwriting polylines keep their stroke order and direction in preview and G-code; ordinary shapes can still be optimized. Every stroke uses one plotter line width.
+
+The full Polish alphabet, an in-app scan importer, a second worksheet for missing letters and joins, and learned join scoring are not implemented yet.
+
 ---
 ## 📜 License
 
