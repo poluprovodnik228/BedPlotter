@@ -668,7 +668,7 @@ impl BedPlotterApp {
                     ui.add_space(4.0);
                     // Font style selection: GOST Technical vs Handwritten Cursive
                     ui.label(RichText::new(Tr::font_style(lang)).small().color(Color32::from_rgb(161, 161, 170)));
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let is_gost = app.font_style == FontStyle::TechnicalGost;
                         if ui.selectable_label(is_gost, Tr::font_gost(lang)).clicked() && !is_gost {
                             app.font_style = FontStyle::TechnicalGost;
@@ -677,6 +677,11 @@ impl BedPlotterApp {
                         let is_cursive = app.font_style == FontStyle::Cursive;
                         if ui.selectable_label(is_cursive, Tr::font_cursive(lang)).clicked() && !is_cursive {
                             app.font_style = FontStyle::Cursive;
+                            text_changed = true;
+                        }
+                        let is_my_hand = app.font_style == FontStyle::MyHandwriting;
+                        if ui.selectable_label(is_my_hand, Tr::font_my_handwriting(lang)).clicked() && !is_my_hand {
+                            app.font_style = FontStyle::MyHandwriting;
                             text_changed = true;
                         }
                     });
@@ -1017,7 +1022,7 @@ impl BedPlotterApp {
                         txt_changed = true;
                     }
 
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let is_gost = app.font_style == FontStyle::TechnicalGost;
                         if ui.selectable_label(is_gost, Tr::font_gost(lang)).clicked() && !is_gost {
                             app.font_style = FontStyle::TechnicalGost;
@@ -1026,6 +1031,11 @@ impl BedPlotterApp {
                         let is_cursive = app.font_style == FontStyle::Cursive;
                         if ui.selectable_label(is_cursive, Tr::font_cursive(lang)).clicked() && !is_cursive {
                             app.font_style = FontStyle::Cursive;
+                            txt_changed = true;
+                        }
+                        let is_my_hand = app.font_style == FontStyle::MyHandwriting;
+                        if ui.selectable_label(is_my_hand, Tr::font_my_handwriting(lang)).clicked() && !is_my_hand {
+                            app.font_style = FontStyle::MyHandwriting;
                             txt_changed = true;
                         }
                     });

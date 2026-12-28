@@ -217,6 +217,13 @@ impl Tr {
         }
     }
 
+    pub fn font_my_handwriting(l: Language) -> &'static str {
+        match l {
+            Language::Russian => "Мой почерк (польский)",
+            Language::English => "My handwriting (Polish)",
+        }
+    }
+
     pub fn text_label(l: Language) -> &'static str {
         match l {
             Language::Russian => "Текст:",
