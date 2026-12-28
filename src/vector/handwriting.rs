@@ -15,6 +15,7 @@ const PROFILE_JSON: &str = include_str!("../../assets/handwriting/profile.json")
 const TUCK_LOCAL: f32 = 0.24;
 const EXTRA_LOCAL: f32 = 0.36;
 const SHIFT_STEP: f32 = 0.02;
+const MAX_LIFT_TUCK_XH: f32 = 0.42;
 const CLEARANCE_XH: f32 = 0.12;
 const MAX_BRIDGE_XH: f32 = 0.70;
 const MIN_FORWARD: f32 = 0.20;
@@ -355,17 +356,31 @@ fn fit_pair(a: &Variant, b: &Variant, x_height: f32) -> PairFit {
     if let Some(fit) = best_join {
         fit
     } else {
-        let delta = best_lift.unwrap_or_else(|| {
+        let mut delta = best_lift.unwrap_or_else(|| {
             let right = a.strokes.iter().map(|s| stroke_bbox(s).1).fold(f32::MIN, f32::max);
             let left = b.strokes.iter().map(|s| stroke_bbox(s).0).fold(f32::MAX, f32::min);
             (right - left + clearance - a.width).max(0.0)
         });
+        if delta.abs() < 1e-6
+            && a.character().is_some_and(char::is_alphabetic)
+            && b.character().is_some_and(char::is_alphabetic)
+        {
+            // Stop at the first obstruction rather than moving one letter through another.
+            let max_tuck = (MAX_LIFT_TUCK_XH * x_height).min(a.width * 0.40);
+            for step in 1..=(max_tuck / SHIFT_STEP) as u32 {
+                let tuck = step as f32 * SHIFT_STEP;
+                if !strokes_clear(&a.strokes, &b.strokes, a.width - tuck, clearance, None) {
+                    break;
+                }
+                delta = -tuck;
+            }
+        }
         PairFit {
             bridge: None,
             delta,
             gap_xh: 0.0,
             alignment: 0.0,
-            cost: LIFT_COST + 0.10 * delta.abs(),
+            cost: LIFT_COST + 0.10 * delta.max(0.0),
         }
     }
 }
@@ -818,6 +833,19 @@ mod tests {
         let blocked = fit_pair(o, c, p.x_height);
         assert!(blocked.bridge.is_none());
         assert!(strokes_clear(&o.strokes, &c.strokes, o.width + blocked.delta, clearance, None));
+    }
+
+    #[test]
+    fn tucks_separate_letters_without_touching_or_tucking_punctuation() {
+        let p = profile();
+        let o = &p.variants[variant_index('o', "isolated", "Jutro")];
+        let s = &p.variants[variant_index('s', "initial", "się")];
+        let fit = fit_pair(o, s, p.x_height);
+        let clearance = CLEARANCE_XH * p.x_height;
+        assert!(fit.bridge.is_none() && fit.delta < 0.0);
+        assert!(strokes_clear(&o.strokes, &s.strokes, o.width + fit.delta, clearance, None));
+        let period = &p.variants[variant_index('.', "isolated", ".")];
+        assert!(fit_pair(o, period, p.x_height).delta >= -1e-6);
     }
 
     #[test]
