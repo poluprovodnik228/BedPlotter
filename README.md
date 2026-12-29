@@ -103,6 +103,8 @@ In the bed view BedPlotter draws the sheet outline (green) and virtual notebook 
 
 When notebook lines are visible and the photo is rectified, adding text in the **Text** tool places it on the next free ruled line inside the sheet, follows the sheet rotation, and automatically picks a text height whose line step equals the line spacing. Multi-line text stays aligned to the rules, and editing the text preserves its left-baseline anchor. Turn notebook lines off to return to free placement in the bed center.
 
+The **Distribute all text across lines** button in the Text tool collects every text block in the document, wraps the combined text to the sheet width (preserving paragraph breaks), replaces the old text blocks with one block and lays it from the first ruled line down, aligned to the sheet. If the wrapped text needs more lines than the sheet has, BedPlotter still lays it out and reports the overflow so you can reduce the text or line spacing.
+
 ## Handwriting samples and custom fonts
 
 ### Import your own font from a worksheet
