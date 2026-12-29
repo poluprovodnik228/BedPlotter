@@ -25,6 +25,14 @@ impl Polyline {
     }
 }
 
+/// Anchor for text whose left edge on the first baseline must stay fixed
+/// (for example on a ruled sheet). Rotation is in bed degrees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextBaselineAnchor {
+    pub point: Pos2,
+    pub rotation_deg: f32,
+}
+
 /// Metadata for text items to enable real-time WYSIWYG editing
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextItemData {
@@ -32,6 +40,45 @@ pub struct TextItemData {
     pub font_size_mm: f32,
     pub style: FontStyle,
     pub humanizer_strength: f32,
+    pub baseline_anchor: Option<TextBaselineAnchor>,
+}
+
+/// Renders text and returns centered geometry plus the offset of the first
+/// baseline's left edge relative to the geometry center.
+fn render_centered_text(
+    text: &str,
+    font_size_mm: f32,
+    style: FontStyle,
+    humanizer_strength: f32,
+) -> (Vec<Polyline>, (f32, f32)) {
+    let mut polylines = StrokeFont::render_text_styled(text, font_size_mm, style);
+    if humanizer_strength > 0.001 && !polylines.is_empty() && !style.is_handwriting() {
+        polylines = Humanizer::humanize_polylines(&polylines, humanizer_strength);
+    }
+    let (mut min_x, mut max_x, mut min_y, mut max_y) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+    for p in &polylines {
+        for pt in &p.points {
+            min_x = min_x.min(pt.x);
+            max_x = max_x.max(pt.x);
+            min_y = min_y.min(pt.y);
+            max_y = max_y.max(pt.y);
+        }
+    }
+    let baseline_left = if min_x <= max_x {
+        let cx = (min_x + max_x) * 0.5;
+        let cy = (min_y + max_y) * 0.5;
+        (min_x - cx, -cy)
+    } else {
+        (0.0, 0.0)
+    };
+    VectorDocument::normalize_and_center_cartesian(&mut polylines);
+    (polylines, baseline_left)
+}
+
+fn rotate_vec2(v: (f32, f32), rotation_deg: f32) -> (f32, f32) {
+    let r = rotation_deg.to_radians();
+    let (s, c) = (r.sin(), r.cos());
+    (v.0 * c - v.1 * s, v.0 * s + v.1 * c)
 }
 
 /// An individual, independent vector shape/layer on the plotter bed
@@ -121,12 +168,15 @@ impl VectorItem {
         style: FontStyle,
         humanizer_strength: f32,
     ) {
-        let mut polylines = StrokeFont::render_text_styled(text, font_size_mm, style);
-        if humanizer_strength > 0.001 && !polylines.is_empty() && !style.is_handwriting() {
-            polylines = Humanizer::humanize_polylines(&polylines, humanizer_strength);
-        }
-        VectorDocument::normalize_and_center_cartesian(&mut polylines);
+        let anchor = self.text_data.as_ref().and_then(|data| data.baseline_anchor);
+        let (polylines, baseline_left) =
+            render_centered_text(text, font_size_mm, style, humanizer_strength);
         self.polylines = polylines;
+        if let Some(anchor) = anchor {
+            let rotated = rotate_vec2(baseline_left, anchor.rotation_deg);
+            self.position = pos2(anchor.point.x - rotated.0, anchor.point.y - rotated.1);
+            self.rotation_deg = anchor.rotation_deg;
+        }
 
         let clean = text.replace('\n', " ");
         let preview = if clean.chars().count() > 18 {
@@ -142,6 +192,7 @@ impl VectorItem {
             font_size_mm,
             style,
             humanizer_strength,
+            baseline_anchor: anchor,
         });
     }
 }
@@ -739,11 +790,7 @@ impl VectorDocument {
         style: FontStyle,
         humanizer_strength: f32,
     ) {
-        let mut polylines = StrokeFont::render_text_styled(text, font_size_mm, style);
-        if humanizer_strength > 0.001 && !polylines.is_empty() && !style.is_handwriting() {
-            polylines = Humanizer::humanize_polylines(&polylines, humanizer_strength);
-        }
-        Self::normalize_and_center_cartesian(&mut polylines);
+        let (polylines, _) = render_centered_text(text, font_size_mm, style, humanizer_strength);
 
         let clean = text.replace('\n', " ");
         let preview = if clean.chars().count() > 18 {
@@ -769,10 +816,56 @@ impl VectorDocument {
                 font_size_mm,
                 style,
                 humanizer_strength,
+                baseline_anchor: None,
             }),
         };
         self.items.push(item);
         self.selected_index = Some(self.items.len() - 1);
+        self.sync_from_selected();
+    }
+
+    /// Add live text whose first baseline starts at `anchor` in bed coordinates.
+    pub fn add_text_on_baseline(
+        &mut self,
+        text: &str,
+        font_size_mm: f32,
+        anchor: Pos2,
+        rotation_deg: f32,
+        style: FontStyle,
+        humanizer_strength: f32,
+    ) {
+        let (polylines, baseline_left) =
+            render_centered_text(text, font_size_mm, style, humanizer_strength);
+        let rotated = rotate_vec2(baseline_left, rotation_deg);
+        let position = pos2(anchor.x - rotated.0, anchor.y - rotated.1);
+        let clean = text.replace('\n', " ");
+        let preview = if clean.chars().count() > 18 {
+            format!("{}...", clean.chars().take(18).collect::<String>())
+        } else if clean.is_empty() {
+            "(пустой)".to_string()
+        } else {
+            clean
+        };
+        let id = self.next_id;
+        self.next_id += 1;
+        self.items.push(VectorItem {
+            id,
+            name: format!("Текст: \"{}\"", preview),
+            polylines,
+            position,
+            scale: 1.0,
+            rotation_deg,
+            lock_aspect_ratio: true,
+            text_data: Some(TextItemData {
+                text: text.to_string(),
+                font_size_mm,
+                style,
+                humanizer_strength,
+                baseline_anchor: Some(TextBaselineAnchor { point: anchor, rotation_deg }),
+            }),
+        });
+        self.selected_index = Some(self.items.len() - 1);
+        self.version = self.version.wrapping_add(1);
         self.sync_from_selected();
     }
 
@@ -1020,6 +1113,22 @@ mod tests {
         doc.merge_all();
         assert_eq!(doc.items.len(), 1);
         assert_eq!(doc.items[0].name, "Сгруппированная модель (Merge)");
+    }
+
+    #[test]
+    fn text_baseline_anchor_survives_edits() {
+        let mut doc = VectorDocument::default();
+        doc.add_text_on_baseline("AB\nCD", 10.0, pos2(20.0, 30.0), 0.0, FontStyle::TechnicalGost, 0.0);
+        let bb = doc.items[0].bounding_box().unwrap();
+        assert!((bb.min.x - 20.0).abs() < 0.05, "left baseline edge: {}", bb.min.x);
+        assert!((bb.max.y - 40.0).abs() < 0.05, "first baseline: {}", bb.max.y);
+        assert!(bb.min.y < 20.0, "second line should sit below the first: {}", bb.min.y);
+
+        doc.update_selected_text("A", 10.0, FontStyle::TechnicalGost, 0.0);
+        let bb = doc.items[0].bounding_box().unwrap();
+        assert!((bb.min.x - 20.0).abs() < 0.05);
+        assert!((bb.min.y - 30.0).abs() < 0.05);
+        assert!((bb.max.y - 40.0).abs() < 0.05);
     }
 
     #[test]

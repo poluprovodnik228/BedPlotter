@@ -74,6 +74,14 @@ pub struct BedPlotterApp {
     pub humanizer_strength: f32,
     pub worksheet_language: WorksheetLanguage,
 
+    // Virtual notebook rules on a calibrated sheet
+    pub notebook_visible: bool,
+    pub notebook_line_spacing_mm: f32,
+    pub notebook_margin_left_mm: f32,
+    pub notebook_margin_right_mm: f32,
+    pub notebook_margin_top_mm: f32,
+    pub notebook_margin_bottom_mm: f32,
+
     // Feature extensions: Hatch Infill
     pub hatch_enabled: bool,
     pub hatch_angle: f32,
@@ -318,6 +326,64 @@ fn render_handwriting_setup(
     changed
 }
 
+fn text_line_height_factor(style: FontStyle) -> f32 {
+    if style.is_handwriting() { 1.65 } else { 1.45 }
+}
+
+/// Places a new text block on the next free ruled line of the calibrated sheet.
+fn place_text_on_sheet(app: &mut BedPlotterApp, text: &str, h_str: f32) -> bool {
+    if !app.notebook_visible || !app.calibration.is_rectified || text.trim().is_empty() {
+        return false;
+    }
+    if app.calibration.sheet_corners_bed().is_none() {
+        return false;
+    }
+    let spacing = app.notebook_line_spacing_mm.max(2.0);
+    let top = (app.calibration.sheet_height_mm - app.notebook_margin_top_mm).max(0.0);
+    let bottom = app.notebook_margin_bottom_mm.max(0.0);
+    let mut line_ys = Vec::new();
+    let mut y = top - spacing;
+    while y >= bottom - 0.01 {
+        line_ys.push(y);
+        y -= spacing;
+    }
+    if line_ys.is_empty() {
+        return false;
+    }
+    let block_lines = text.lines().count().max(1);
+    let occupied: usize = app
+        .vector_doc
+        .items
+        .iter()
+        .filter_map(|item| item.text_data.as_ref())
+        .filter(|data| data.baseline_anchor.is_some())
+        .map(|data| data.text.lines().count().max(1))
+        .sum();
+    let mut start = occupied;
+    if start + block_lines > line_ys.len() {
+        start = line_ys.len().saturating_sub(block_lines);
+    }
+    let line_y = line_ys[start.min(line_ys.len() - 1)];
+    let Some(anchor) = app
+        .calibration
+        .sheet_to_bed(app.notebook_margin_left_mm, line_y)
+    else {
+        return false;
+    };
+    let rotation = app.calibration.sheet_rotation_deg();
+    let auto_size = (spacing / text_line_height_factor(app.font_style)).clamp(3.0, 30.0);
+    app.text_size_mm = auto_size;
+    app.vector_doc.add_text_on_baseline(
+        text,
+        auto_size,
+        anchor,
+        rotation,
+        app.font_style,
+        h_str,
+    );
+    true
+}
+
 impl BedPlotterApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         Self::setup_custom_fonts(&cc.egui_ctx);
@@ -369,6 +435,13 @@ impl BedPlotterApp {
             humanizer_enabled: false,
             humanizer_strength: 0.35,
             worksheet_language: WorksheetLanguage::Russian,
+
+            notebook_visible: true,
+            notebook_line_spacing_mm: 10.0,
+            notebook_margin_left_mm: 12.0,
+            notebook_margin_right_mm: 12.0,
+            notebook_margin_top_mm: 15.0,
+            notebook_margin_bottom_mm: 15.0,
 
             hatch_enabled: false,
             hatch_angle: 45.0,
@@ -962,8 +1035,11 @@ impl BedPlotterApp {
                         if app.vector_doc.selected_text_data().is_some() {
                             app.vector_doc.update_selected_text(&app.text_input, app.text_size_mm, app.font_style, h_str);
                         } else {
-                            let (cx, cy) = app.config.safe_pen_center();
-                            app.vector_doc.add_text_at(&app.text_input, app.text_size_mm, pos2(cx, cy), app.font_style, h_str);
+                            let input = app.text_input.clone();
+                            if !place_text_on_sheet(app, &input, h_str) {
+                                let (cx, cy) = app.config.safe_pen_center();
+                                app.vector_doc.add_text_at(&input, app.text_size_mm, pos2(cx, cy), app.font_style, h_str);
+                            }
                         }
                     }
 
@@ -978,13 +1054,16 @@ impl BedPlotterApp {
                         Language::English => "Create a new independent text block",
                     };
                     if ui.add_sized([ui.available_width(), 26.0], btn).on_hover_text(new_text_tip).clicked() {
-                        let (cx, cy) = app.config.safe_pen_center();
-                        let offset_y = if let Some(bb) = app.vector_doc.bounding_box() {
-                            (bb.max.y + 15.0).min(app.config.bed_height - 20.0)
-                        } else {
-                            cy
-                        };
-                        app.vector_doc.add_text_at(&app.text_input, app.text_size_mm, pos2(cx, offset_y), app.font_style, h_str);
+                        let input = app.text_input.clone();
+                        if !place_text_on_sheet(app, &input, h_str) {
+                            let (cx, cy) = app.config.safe_pen_center();
+                            let offset_y = if let Some(bb) = app.vector_doc.bounding_box() {
+                                (bb.max.y + 15.0).min(app.config.bed_height - 20.0)
+                            } else {
+                                cy
+                            };
+                            app.vector_doc.add_text_at(&input, app.text_size_mm, pos2(cx, offset_y), app.font_style, h_str);
+                        }
                         app.status_message = match lang {
                             Language::Russian => format!("Новый текст: \"{}\"", app.text_input),
                             Language::English => format!("New text: \"{}\"", app.text_input),
@@ -1622,6 +1701,42 @@ impl BedPlotterApp {
                         ui.label(RichText::new(Tr::opacity(lang)).small().color(Color32::from_rgb(161, 161, 170)));
                         ui.add(egui::Slider::new(&mut app.calibration.photo_opacity, 0.0..=1.0));
                     });
+                    ui.separator();
+                    let notebook_label = match lang {
+                        Language::Russian => "Виртуальные линии тетради",
+                        Language::English => "Virtual notebook lines",
+                    };
+                    ui.checkbox(&mut app.notebook_visible, notebook_label);
+                    if app.notebook_visible {
+                        let spacing_lbl = match lang {
+                            Language::Russian => "Шаг строк:",
+                            Language::English => "Line spacing:",
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(spacing_lbl).small().color(Color32::from_rgb(161, 161, 170)));
+                            ui.add(egui::DragValue::new(&mut app.notebook_line_spacing_mm).speed(0.5).range(4.0..=30.0).suffix(&mm_suf));
+                        });
+                        let margins_lbl = match lang {
+                            Language::Russian => "Отступы листа: слева / справа / сверху / снизу",
+                            Language::English => "Sheet margins: left / right / top / bottom",
+                        };
+                        ui.label(RichText::new(margins_lbl).small().color(Color32::from_rgb(161, 161, 170)));
+                        ui.horizontal_wrapped(|ui| {
+                            for value in [
+                                &mut app.notebook_margin_left_mm,
+                                &mut app.notebook_margin_right_mm,
+                                &mut app.notebook_margin_top_mm,
+                                &mut app.notebook_margin_bottom_mm,
+                            ] {
+                                ui.add(egui::DragValue::new(value).speed(0.5).range(0.0..=80.0).suffix(&mm_suf));
+                            }
+                        });
+                        let snap_hint = match lang {
+                            Language::Russian => "Текст при добавлении сам встаёт на строку листа и подстраивает высоту под шаг.",
+                            Language::English => "New text snaps to the next sheet line and sizes itself to the line spacing.",
+                        };
+                        ui.label(RichText::new(snap_hint).small().color(Color32::from_rgb(140, 140, 150)));
+                    }
                 }
             } else {
                 ui.add_space(6.0);
@@ -2397,6 +2512,34 @@ impl eframe::App for BedPlotterApp {
                                 rectified_tex,
                                 self.calibration.photo_opacity,
                             );
+                        }
+
+                        // 2b. Sheet outline and virtual notebook lines
+                        if self.calibration.is_rectified {
+                            if let Some(corners) = self.calibration.sheet_corners_bed() {
+                                let screen: Vec<_> = corners
+                                    .iter()
+                                    .map(|p| self.viewport.bed_to_screen(*p, canvas_rect, &self.config))
+                                    .collect();
+                                let sheet_outline = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(16, 185, 129, 110));
+                                for i in 0..4 {
+                                    painter.line_segment([screen[i], screen[(i + 1) % 4]], sheet_outline);
+                                }
+                            }
+                            if self.notebook_visible {
+                                let line_stroke = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(59, 130, 246, 110));
+                                for [a, b] in self.calibration.notebook_lines_bed(
+                                    self.notebook_line_spacing_mm,
+                                    self.notebook_margin_left_mm,
+                                    self.notebook_margin_right_mm,
+                                    self.notebook_margin_top_mm,
+                                    self.notebook_margin_bottom_mm,
+                                ) {
+                                    let a = self.viewport.bed_to_screen(a, canvas_rect, &self.config);
+                                    let b = self.viewport.bed_to_screen(b, canvas_rect, &self.config);
+                                    painter.line_segment([a, b], line_stroke);
+                                }
+                            }
                         }
 
                         // 3. Render Ghost Preview when placing shapes (only in Prepare mode)

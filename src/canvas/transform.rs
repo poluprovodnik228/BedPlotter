@@ -336,6 +336,57 @@ impl PerspectiveCalibration {
         Some(out)
     }
 
+    /// Maps physical sheet millimeters to bed millimeters using the sheet quad.
+    pub fn sheet_to_bed(&self, x_mm: f32, y_mm: f32) -> Option<Pos2> {
+        let c = self.sheet_corners_bed()?;
+        let w = self.sheet_width_mm.max(1.0);
+        let h = self.sheet_height_mm.max(1.0);
+        let u = x_mm / w;
+        let v = y_mm / h;
+        let lerp = |a: Pos2, b: Pos2, t: f32| Pos2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+        let bottom = lerp(c[0], c[1], u);
+        let top = lerp(c[3], c[2], u);
+        Some(lerp(bottom, top, v))
+    }
+
+    /// Rotation of the sheet's left-to-right axis in bed degrees.
+    pub fn sheet_rotation_deg(&self) -> f32 {
+        let Some(c) = self.sheet_corners_bed() else { return 0.0 };
+        let dx = c[1].x - c[0].x;
+        let dy = c[1].y - c[0].y;
+        if dx.abs() + dy.abs() < 1e-6 { 0.0 } else { dy.atan2(dx).to_degrees() }
+    }
+
+    /// Sheet-local notebook rules (horizontal baselines + left margin rule) in bed mm.
+    pub fn notebook_lines_bed(
+        &self,
+        line_spacing_mm: f32,
+        margin_left_mm: f32,
+        margin_right_mm: f32,
+        margin_top_mm: f32,
+        margin_bottom_mm: f32,
+    ) -> Vec<[Pos2; 2]> {
+        let w = self.sheet_width_mm.max(1.0);
+        let h = self.sheet_height_mm.max(1.0);
+        let spacing = line_spacing_mm.max(2.0);
+        let left = margin_left_mm.clamp(0.0, (w - 5.0).max(0.0));
+        let right = (w - margin_right_mm).max(left + 5.0).min(w);
+        let top = (h - margin_top_mm).max(0.0);
+        let bottom = margin_bottom_mm.clamp(0.0, (h - 5.0).max(0.0));
+        let mut lines = Vec::new();
+        let mut y = top - spacing;
+        while y >= bottom - 0.01 {
+            if let (Some(a), Some(b)) = (self.sheet_to_bed(left, y), self.sheet_to_bed(right, y)) {
+                lines.push([a, b]);
+            }
+            y -= spacing;
+        }
+        if let (Some(a), Some(b)) = (self.sheet_to_bed(left, bottom), self.sheet_to_bed(left, top)) {
+            lines.push([a, b]);
+        }
+        lines
+    }
+
     /// Render calibration view (image with draggable handles)
     pub fn render_calibration_editor(
         &mut self,
@@ -540,5 +591,32 @@ mod tests {
         let corners = cal.sheet_corners_bed().expect("sheet corners");
         assert!((corners[0].x - 50.0).abs() < 1e-3 && (corners[0].y - 50.0).abs() < 1e-3);
         assert!((corners[2].x - 150.0).abs() < 1e-3 && (corners[2].y - 150.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn notebook_lines_follow_sheet_size_and_rotation() {
+        let mut cal = PerspectiveCalibration::default();
+        cal.points_norm = [
+            Pos2::new(0.0, 1.0),
+            Pos2::new(1.0, 1.0),
+            Pos2::new(1.0, 0.0),
+            Pos2::new(0.0, 0.0),
+        ];
+        cal.sheet_points_norm = [
+            Pos2::new(0.25, 0.75),
+            Pos2::new(0.75, 0.75),
+            Pos2::new(0.75, 0.25),
+            Pos2::new(0.25, 0.25),
+        ];
+        cal.sheet_width_mm = 100.0;
+        cal.sheet_height_mm = 100.0;
+        cal.compute_homography(200.0, 200.0).unwrap();
+        assert!(cal.sheet_rotation_deg().abs() < 1e-3);
+        let lines = cal.notebook_lines_bed(10.0, 10.0, 10.0, 10.0, 10.0);
+        let first = lines[0];
+        assert!((first[0].x - 60.0).abs() < 1e-3 && (first[0].y - 130.0).abs() < 1e-3);
+        assert!((first[1].x - 140.0).abs() < 1e-3 && (first[1].y - 130.0).abs() < 1e-3);
+        let vertical = lines.last().unwrap();
+        assert!((vertical[0].x - 60.0).abs() < 1e-3 && (vertical[1].x - 60.0).abs() < 1e-3);
     }
 }
