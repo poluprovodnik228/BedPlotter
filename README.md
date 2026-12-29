@@ -90,7 +90,10 @@ cargo test
 
 ## Sheet on the bed and virtual notebook lines
 
-In the **Calibrate** tab load a photo of the bed. Blue handles mark the four corners of the printer bed; green handles mark the four corners of the sheet lying on it. Choose the sheet size with the **A4 / A5 / Letter / Custom** buttons (or type width × height and use `⇄` to rotate). Press **Rectify perspective** to unwrap the photo into bed coordinates.
+Calibration is a two-step flow in the **Calibrate** tab:
+
+1. Load a photo of the bed and drag the blue (bed) corner handles, then press **1. Rectify and crop bed**. The photo is unwrapped and cropped to the bed.
+2. On the cropped bed drag the green sheet corner handles. Choose the sheet size with the **A4 / A5 / Letter / Custom** buttons (or type width × height and use `⇄` to rotate), then press **2. Go to the bed**. **Edit bed corners** returns to step 1 without losing the sheet.
 
 In the bed view BedPlotter draws the sheet outline (green) and virtual notebook lines (blue). Configure them in the Calibrate card:
 
