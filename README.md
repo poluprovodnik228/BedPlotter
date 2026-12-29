@@ -96,7 +96,7 @@ Print one of the fixed-cell A4 worksheets at **100% scale**:
 - [Russian](assets/handwriting/glyph-russian-a4-v1.pdf)
 - [English](assets/handwriting/glyph-english-a4-v1.pdf)
 - [Polish](assets/handwriting/glyph-polish-a4-v1.pdf)
-- [Remaining characters for the test profile](assets/handwriting/glyph-remaining-pl-a4-v1.pdf) — only the capitals and punctuation still absent from the embedded test profile
+- [Remaining characters sheet](assets/handwriting/glyph-remaining-pl-a4-v1.pdf) — used offline to trace the last capitals and punctuation for the embedded test profile
 
 Each page has one character per cell, light-gray guides and four solid black corner markers. Write **one character in each cell**, without joining neighbouring cells: lowercase letters between the x-height line and the lower baseline, capitals and tall letters up to the upper guide, descenders below the baseline. Use a dark pen. Scan the whole page without cropping the four corner markers.
 
@@ -114,7 +114,7 @@ Use **Save font…** to export the created font as a JSON file and **Load font�
 
 The Text tool has a **My handwriting (Polish, test)** style. It builds words from pen strokes traced from the scanned Polish sheet. It checks distances between neighbouring stroke segments and only adds short bridges that clear the nearby strokes. Bounding boxes may overlap without the letters touching. Some letters have several scanned variants; close matches can alternate deterministically. Local width and spacing, and each word's height, also vary by up to 2% without changing the word's overall width or breaking its strokes. The profile is stored in [profile.json](assets/handwriting/profile.json).
 
-Current coverage: all 32 lowercase letters of the Polish alphabet, capitals `C D G J K N P S T W Z Ż`, digits `0–9`, punctuation `. , ! ? :`, and spaces. Remaining capitals and `; -` are on the dedicated remaining-character sheet. Some accents use a separate stroke taken from another letter on the same scan. Missing characters are skipped and listed below the font selector. If two letters cannot be connected without distorting their shapes, they stay separate and the pair is listed as unsupported. Separate letters can sit closer if there's enough clearance between their strokes; word spaces are unchanged. Handwriting polylines keep their stroke order and direction in preview and G-code; ordinary shapes can still be optimized. Every stroke uses one plotter line width.
+Current coverage: the complete Polish uppercase and lowercase alphabet, digits `0–9`, punctuation `. , ! ? : ; -`, and spaces. The remaining capitals and punctuation were written on a second fixed-cell sheet and traced offline into the embedded profile. Some accents use a separate stroke taken from another letter on the same scan. Missing characters are skipped and listed below the font selector. If two letters cannot be connected without distorting their shapes, they stay separate and the pair is listed as unsupported. Separate letters can sit closer if there's enough clearance between their strokes; word spaces are unchanged. Handwriting polylines keep their stroke order and direction in preview and G-code; ordinary shapes can still be optimized. Every stroke uses one plotter line width.
 
 ---
 ## 📜 License
