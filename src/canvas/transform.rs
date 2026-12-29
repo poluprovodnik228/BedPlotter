@@ -4,9 +4,33 @@ use nalgebra::{Matrix3, Vector3};
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CalibrationTarget {
-    FullBed,
-    A4Sheet, // 210 x 297 mm
+pub enum SheetPreset {
+    A4,
+    A5,
+    Letter,
+    Custom,
+}
+
+impl SheetPreset {
+    pub const ALL: [Self; 4] = [Self::A4, Self::A5, Self::Letter, Self::Custom];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::A4 => "A4",
+            Self::A5 => "A5",
+            Self::Letter => "Letter",
+            Self::Custom => "Custom",
+        }
+    }
+
+    pub fn dimensions_mm(self) -> Option<(f32, f32)> {
+        match self {
+            Self::A4 => Some((210.0, 297.0)),
+            Self::A5 => Some((148.0, 210.0)),
+            Self::Letter => Some((215.9, 279.4)),
+            Self::Custom => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,11 +40,16 @@ pub enum AppMode {
 }
 
 pub struct PerspectiveCalibration {
-    /// 4 points in normalized image coordinates [0.0 .. 1.0]:
+    /// Bed corners in normalized image coordinates [0.0 .. 1.0]:
     /// 0: Bottom-Left, 1: Bottom-Right, 2: Top-Right, 3: Top-Left
     pub points_norm: [Pos2; 4],
+    /// Physical sheet corners in the same normalized image coordinates.
+    pub sheet_points_norm: [Pos2; 4],
     pub active_point_idx: Option<usize>,
-    pub target: CalibrationTarget,
+    pub active_sheet_point_idx: Option<usize>,
+    pub sheet_preset: SheetPreset,
+    pub sheet_width_mm: f32,
+    pub sheet_height_mm: f32,
 
     // Loaded raw image
     pub raw_image: Option<RgbaImage>,
@@ -46,8 +75,17 @@ impl Default for PerspectiveCalibration {
                 Pos2::new(0.9, 0.1), // TR
                 Pos2::new(0.1, 0.1), // TL
             ],
+            sheet_points_norm: [
+                Pos2::new(0.23, 0.82), // BL
+                Pos2::new(0.77, 0.82), // BR
+                Pos2::new(0.77, 0.18), // TR
+                Pos2::new(0.23, 0.18), // TL
+            ],
             active_point_idx: None,
-            target: CalibrationTarget::FullBed,
+            active_sheet_point_idx: None,
+            sheet_preset: SheetPreset::A4,
+            sheet_width_mm: 210.0,
+            sheet_height_mm: 297.0,
             raw_image: None,
             image_width: 0,
             image_height: 0,
@@ -100,11 +138,12 @@ impl PerspectiveCalibration {
             Pos2::new(0.85, 0.15), // TR
             Pos2::new(0.15, 0.15), // TL
         ];
+        self.reset_sheet_corners();
 
         Ok(())
     }
 
-    /// Reset control points to image corners
+    /// Reset bed control points near the image corners.
     pub fn reset_corners(&mut self) {
         self.points_norm = [
             Pos2::new(0.05, 0.95), // BL
@@ -114,12 +153,33 @@ impl PerspectiveCalibration {
         ];
     }
 
+    /// Reset sheet control points to a centered physical sheet inside the bed.
+    pub fn reset_sheet_corners(&mut self) {
+        let (x0, x1, y0, y1) = (0.23, 0.77, 0.82, 0.18);
+        self.sheet_points_norm = [
+            Pos2::new(x0, y0),
+            Pos2::new(x1, y0),
+            Pos2::new(x1, y1),
+            Pos2::new(x0, y1),
+        ];
+    }
+
+    pub fn apply_sheet_preset(&mut self, preset: SheetPreset) {
+        self.sheet_preset = preset;
+        if let Some((w, h)) = preset.dimensions_mm() {
+            self.sheet_width_mm = w;
+            self.sheet_height_mm = h;
+        }
+    }
+
+    pub fn swap_sheet_orientation(&mut self) {
+        std::mem::swap(&mut self.sheet_width_mm, &mut self.sheet_height_mm);
+        self.sheet_preset = SheetPreset::Custom;
+    }
+
     /// Compute 3x3 homography matrix mapping normalized image coords to bed mm coords
     pub fn compute_homography(&mut self, bed_width: f64, bed_height: f64) -> Option<Matrix3<f64>> {
-        let (dst_w, dst_h) = match self.target {
-            CalibrationTarget::FullBed => (bed_width, bed_height),
-            CalibrationTarget::A4Sheet => (210.0, 297.0),
-        };
+        let (dst_w, dst_h) = (bed_width, bed_height);
 
         let dst = [
             (0.0, 0.0),       // BL
@@ -190,10 +250,7 @@ impl PerspectiveCalibration {
 
         let raw = self.raw_image.as_ref().unwrap();
 
-        let (target_w, target_h) = match self.target {
-            CalibrationTarget::FullBed => (bed_width.max(10.0), bed_height.max(10.0)),
-            CalibrationTarget::A4Sheet => (210.0, 297.0),
-        };
+        let (target_w, target_h) = (bed_width.max(10.0), bed_height.max(10.0));
 
         // Resolution for rectified bed texture (e.g. ~4-5 pixels per mm)
         let out_w = 1200u32;
@@ -265,6 +322,20 @@ impl PerspectiveCalibration {
         Ok(())
     }
 
+    /// Projects the four sheet corners from the photo into bed millimeters.
+    pub fn sheet_corners_bed(&self) -> Option<[Pos2; 4]> {
+        let h = self.homography_matrix.as_ref()?;
+        let mut out = [Pos2::ZERO; 4];
+        for (i, p) in self.sheet_points_norm.iter().enumerate() {
+            let v = h * Vector3::new(p.x as f64, p.y as f64, 1.0);
+            if v.z.abs() < 1e-9 {
+                return None;
+            }
+            out[i] = Pos2::new((v.x / v.z) as f32, (v.y / v.z) as f32);
+        }
+        Some(out)
+    }
+
     /// Render calibration view (image with draggable handles)
     pub fn render_calibration_editor(
         &mut self,
@@ -316,71 +387,95 @@ impl PerspectiveCalibration {
             )
         };
 
-        let screen_pts: [Pos2; 4] = [
+        let bed_pts: [Pos2; 4] = [
             to_screen(self.points_norm[0]),
             to_screen(self.points_norm[1]),
             to_screen(self.points_norm[2]),
             to_screen(self.points_norm[3]),
         ];
+        let sheet_pts: [Pos2; 4] = [
+            to_screen(self.sheet_points_norm[0]),
+            to_screen(self.sheet_points_norm[1]),
+            to_screen(self.sheet_points_norm[2]),
+            to_screen(self.sheet_points_norm[3]),
+        ];
 
-        // Draw polygon outline connecting points: 1.5px #3b82f6
-        let poly_stroke = egui::Stroke::new(1.5_f32, Color32::from_rgb(59, 130, 246));
+        let bed_stroke = egui::Stroke::new(1.5_f32, Color32::from_rgb(59, 130, 246));
+        let sheet_stroke = egui::Stroke::new(2.0_f32, Color32::from_rgb(16, 185, 129));
         for i in 0..4 {
             let next = (i + 1) % 4;
-            painter.line_segment([screen_pts[i], screen_pts[next]], poly_stroke);
+            painter.line_segment([bed_pts[i], bed_pts[next]], bed_stroke);
+            painter.line_segment([sheet_pts[i], sheet_pts[next]], sheet_stroke);
         }
 
-        // Draggable point handles
         let handle_radius = 12.0;
-        let labels = [
-            ("1: BL (0, 0)", Color32::from_rgb(239, 68, 68)),
-            ("2: BR (X, 0)", Color32::from_rgb(245, 158, 11)),
-            ("3: TR (X, Y)", Color32::from_rgb(16, 185, 129)),
-            ("4: TL (0, Y)", Color32::from_rgb(59, 130, 246)),
+        let sheet_radius = 9.0;
+        let bed_labels = [
+            ("1: BL", Color32::from_rgb(239, 68, 68)),
+            ("2: BR", Color32::from_rgb(245, 158, 11)),
+            ("3: TR", Color32::from_rgb(16, 185, 129)),
+            ("4: TL", Color32::from_rgb(59, 130, 246)),
+        ];
+        let sheet_labels = [
+            ("Sheet BL", Color32::from_rgb(20, 184, 166)),
+            ("Sheet BR", Color32::from_rgb(20, 184, 166)),
+            ("Sheet TR", Color32::from_rgb(20, 184, 166)),
+            ("Sheet TL", Color32::from_rgb(20, 184, 166)),
         ];
 
         let mouse_pos = ui.input(|i| i.pointer.interact_pos());
         let pointer_down = ui.input(|i| i.pointer.primary_down());
 
-        // Handle dragging
         if pointer_down {
-            if let Some(active) = self.active_point_idx {
+            if let Some(active) = self.active_sheet_point_idx {
+                if let Some(m_pos) = mouse_pos {
+                    let norm_x = ((m_pos.x - img_rect.min.x) / img_rect.width()).clamp(0.0, 1.0);
+                    let norm_y = ((m_pos.y - img_rect.min.y) / img_rect.height()).clamp(0.0, 1.0);
+                    self.sheet_points_norm[active] = Pos2::new(norm_x, norm_y);
+                }
+            } else if let Some(active) = self.active_point_idx {
                 if let Some(m_pos) = mouse_pos {
                     let norm_x = ((m_pos.x - img_rect.min.x) / img_rect.width()).clamp(0.0, 1.0);
                     let norm_y = ((m_pos.y - img_rect.min.y) / img_rect.height()).clamp(0.0, 1.0);
                     self.points_norm[active] = Pos2::new(norm_x, norm_y);
                 }
             } else if let Some(m_pos) = mouse_pos {
-                // Find nearest handle under cursor
-                for (idx, &pt) in screen_pts.iter().enumerate() {
-                    if pt.distance(m_pos) <= handle_radius * 1.5 {
+                let mut nearest: Option<(f32, bool, usize)> = None;
+                for (idx, &pt) in bed_pts.iter().enumerate() {
+                    let d = pt.distance(m_pos);
+                    if d <= handle_radius * 1.5 && nearest.is_none_or(|(best, _, _)| d < best) {
+                        nearest = Some((d, false, idx));
+                    }
+                }
+                for (idx, &pt) in sheet_pts.iter().enumerate() {
+                    let d = pt.distance(m_pos);
+                    if d <= sheet_radius * 1.6 && nearest.is_none_or(|(best, _, _)| d < best) {
+                        nearest = Some((d, true, idx));
+                    }
+                }
+                if let Some((_, is_sheet, idx)) = nearest {
+                    if is_sheet {
+                        self.active_sheet_point_idx = Some(idx);
+                    } else {
                         self.active_point_idx = Some(idx);
-                        break;
                     }
                 }
             }
         } else {
             self.active_point_idx = None;
+            self.active_sheet_point_idx = None;
         }
 
-        // Draw handles and text
-        for i in 0..4 {
-            let pt = screen_pts[i];
-            let (label, col) = labels[i];
-            let is_hovered = mouse_pos.map_or(false, |m| m.distance(pt) <= handle_radius * 1.5);
-            let is_active = self.active_point_idx == Some(i);
-
-            let r = if is_active || is_hovered { handle_radius + 3.0 } else { handle_radius };
-
-            // Translucent handles keep the table corners visible underneath.
+        let draw_handle = |pt: Pos2, radius: f32, col: Color32, label: &str, active: bool, label_dy: f32| {
+            let is_hovered = mouse_pos.is_some_and(|m| m.distance(pt) <= radius * 1.5);
+            let r = if active || is_hovered { radius + 3.0 } else { radius };
             let border = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 200);
             let dot = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 180);
             painter.circle_stroke(pt, r, egui::Stroke::new(1.5_f32, border));
-            painter.circle_filled(pt, r - 2.0, Color32::from_rgba_unmultiplied(24, 24, 27, 80));
+            painter.circle_filled(pt, (r - 2.0).max(1.0), Color32::from_rgba_unmultiplied(24, 24, 27, 80));
             painter.circle_filled(pt, 3.0, dot);
-
-            let label_pos = pt + Vec2::new(16.0, -10.0);
-            let label_rect = Rect::from_min_size(label_pos + Vec2::new(-4.0, -2.0), Vec2::new(80.0, 18.0));
+            let label_pos = pt + Vec2::new(16.0, label_dy);
+            let label_rect = Rect::from_min_size(label_pos + Vec2::new(-4.0, -2.0), Vec2::new(72.0, 18.0));
             painter.rect_filled(label_rect, 4.0, Color32::from_rgba_unmultiplied(39, 39, 42, 140));
             painter.rect_stroke(label_rect, 4.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(63, 63, 70, 160)));
             painter.text(
@@ -390,6 +485,60 @@ impl PerspectiveCalibration {
                 egui::FontId::monospace(10.0),
                 Color32::from_rgba_unmultiplied(244, 244, 245, 220),
             );
+        };
+
+        for i in 0..4 {
+            draw_handle(
+                bed_pts[i],
+                handle_radius,
+                bed_labels[i].1,
+                bed_labels[i].0,
+                self.active_point_idx == Some(i),
+                -10.0,
+            );
         }
+        for i in 0..4 {
+            draw_handle(
+                sheet_pts[i],
+                sheet_radius,
+                sheet_labels[i].1,
+                sheet_labels[i].0,
+                self.active_sheet_point_idx == Some(i),
+                12.0,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sheet_presets_and_projection_follow_bed_homography() {
+        let mut cal = PerspectiveCalibration::default();
+        cal.apply_sheet_preset(SheetPreset::A5);
+        assert_eq!((cal.sheet_width_mm, cal.sheet_height_mm), (148.0, 210.0));
+        cal.swap_sheet_orientation();
+        assert_eq!((cal.sheet_width_mm, cal.sheet_height_mm), (210.0, 148.0));
+        assert_eq!(cal.sheet_preset, SheetPreset::Custom);
+
+        // Identity-like image->bed mapping: image bottom row is bed Y=0.
+        cal.points_norm = [
+            Pos2::new(0.0, 1.0),
+            Pos2::new(1.0, 1.0),
+            Pos2::new(1.0, 0.0),
+            Pos2::new(0.0, 0.0),
+        ];
+        cal.sheet_points_norm = [
+            Pos2::new(0.25, 0.75),
+            Pos2::new(0.75, 0.75),
+            Pos2::new(0.75, 0.25),
+            Pos2::new(0.25, 0.25),
+        ];
+        assert!(cal.compute_homography(200.0, 200.0).is_some());
+        let corners = cal.sheet_corners_bed().expect("sheet corners");
+        assert!((corners[0].x - 50.0).abs() < 1e-3 && (corners[0].y - 50.0).abs() < 1e-3);
+        assert!((corners[2].x - 150.0).abs() < 1e-3 && (corners[2].y - 150.0).abs() < 1e-3);
     }
 }

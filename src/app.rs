@@ -1,4 +1,4 @@
-use crate::canvas::transform::{AppMode, CalibrationTarget, PerspectiveCalibration};
+use crate::canvas::transform::{AppMode, PerspectiveCalibration, SheetPreset};
 use crate::canvas::viewport::Viewport;
 use crate::config::PrinterProfile;
 use crate::gcode::preview::GcodePreview;
@@ -1539,21 +1539,59 @@ impl BedPlotterApp {
 
             if app.calibration.original_texture.is_some() {
                 ui.add_space(6.0);
-                ui.label(RichText::new(Tr::calibration_target_label(lang)).small().color(Color32::from_rgb(161, 161, 170)));
-                ui.horizontal(|ui| {
-                    let is_bed = app.calibration.target == CalibrationTarget::FullBed;
-                    if ui.selectable_label(is_bed, Tr::target_full_bed(lang)).clicked() {
-                        app.calibration.target = CalibrationTarget::FullBed;
-                    }
-                    let is_a4 = app.calibration.target == CalibrationTarget::A4Sheet;
-                    if ui.selectable_label(is_a4, Tr::target_a4(lang)).clicked() {
-                        app.calibration.target = CalibrationTarget::A4Sheet;
+                let sheet_label = match lang {
+                    Language::Russian => "Размер листа на столе:",
+                    Language::English => "Sheet size on the bed:",
+                };
+                ui.label(RichText::new(sheet_label).small().color(Color32::from_rgb(161, 161, 170)));
+                ui.horizontal_wrapped(|ui| {
+                    for preset in SheetPreset::ALL {
+                        let selected = app.calibration.sheet_preset == preset;
+                        if ui.selectable_label(selected, preset.name()).clicked() && !selected {
+                            app.calibration.apply_sheet_preset(preset);
+                        }
                     }
                 });
+                let mm_suf = format!(" {}", Tr::unit_mm(lang));
+                ui.horizontal(|ui| {
+                    let mut w = app.calibration.sheet_width_mm;
+                    let mut h = app.calibration.sheet_height_mm;
+                    let w_changed = ui
+                        .add(egui::DragValue::new(&mut w).speed(0.5).range(20.0..=1000.0).suffix(&mm_suf))
+                        .changed();
+                    ui.label("×");
+                    let h_changed = ui
+                        .add(egui::DragValue::new(&mut h).speed(0.5).range(20.0..=1000.0).suffix(&mm_suf))
+                        .changed();
+                    if w_changed || h_changed {
+                        app.calibration.sheet_width_mm = w;
+                        app.calibration.sheet_height_mm = h;
+                        app.calibration.sheet_preset = SheetPreset::Custom;
+                    }
+                    let rotate_tip = match lang {
+                        Language::Russian => "Повернуть лист на 90°",
+                        Language::English => "Rotate sheet by 90°",
+                    };
+                    if ui.button("⇄").on_hover_text(rotate_tip).clicked() {
+                        app.calibration.swap_sheet_orientation();
+                    }
+                });
+                let corners_hint = match lang {
+                    Language::Russian => "Зелёные точки — углы листа, синие — углы стола.",
+                    Language::English => "Green handles mark the sheet corners, blue handles mark the bed corners.",
+                };
+                ui.label(RichText::new(corners_hint).small().color(Color32::from_rgb(140, 140, 150)));
 
                 ui.horizontal(|ui| {
                     if ui.button(Tr::reset_points(lang)).clicked() {
                         app.calibration.reset_corners();
+                    }
+                    let reset_sheet = match lang {
+                        Language::Russian => "Сбросить лист",
+                        Language::English => "Reset sheet",
+                    };
+                    if ui.button(reset_sheet).clicked() {
+                        app.calibration.reset_sheet_corners();
                     }
                 });
 
