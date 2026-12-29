@@ -43,13 +43,15 @@ pub struct PerspectiveCalibration {
     /// Bed corners in normalized image coordinates [0.0 .. 1.0]:
     /// 0: Bottom-Left, 1: Bottom-Right, 2: Top-Right, 3: Top-Left
     pub points_norm: [Pos2; 4],
-    /// Physical sheet corners in the same normalized image coordinates.
-    pub sheet_points_norm: [Pos2; 4],
+    /// Physical sheet corners in rectified bed millimeters (BL, BR, TR, TL).
+    pub sheet_points_bed: [Pos2; 4],
     pub active_point_idx: Option<usize>,
     pub active_sheet_point_idx: Option<usize>,
     pub sheet_preset: SheetPreset,
     pub sheet_width_mm: f32,
     pub sheet_height_mm: f32,
+    pub sheet_initialized: bool,
+    pub rectified_bed_size: (f32, f32),
 
     // Loaded raw image
     pub raw_image: Option<RgbaImage>,
@@ -75,17 +77,14 @@ impl Default for PerspectiveCalibration {
                 Pos2::new(0.9, 0.1), // TR
                 Pos2::new(0.1, 0.1), // TL
             ],
-            sheet_points_norm: [
-                Pos2::new(0.23, 0.82), // BL
-                Pos2::new(0.77, 0.82), // BR
-                Pos2::new(0.77, 0.18), // TR
-                Pos2::new(0.23, 0.18), // TL
-            ],
+            sheet_points_bed: [Pos2::ZERO; 4],
             active_point_idx: None,
             active_sheet_point_idx: None,
             sheet_preset: SheetPreset::A4,
             sheet_width_mm: 210.0,
             sheet_height_mm: 297.0,
+            sheet_initialized: false,
+            rectified_bed_size: (0.0, 0.0),
             raw_image: None,
             image_width: 0,
             image_height: 0,
@@ -138,7 +137,8 @@ impl PerspectiveCalibration {
             Pos2::new(0.85, 0.15), // TR
             Pos2::new(0.15, 0.15), // TL
         ];
-        self.reset_sheet_corners();
+        self.sheet_initialized = false;
+        self.sheet_points_bed = [Pos2::ZERO; 4];
 
         Ok(())
     }
@@ -153,15 +153,19 @@ impl PerspectiveCalibration {
         ];
     }
 
-    /// Reset sheet control points to a centered physical sheet inside the bed.
-    pub fn reset_sheet_corners(&mut self) {
-        let (x0, x1, y0, y1) = (0.23, 0.77, 0.82, 0.18);
-        self.sheet_points_norm = [
+    /// Center the sheet rectangle on the rectified bed using its physical size.
+    pub fn reset_sheet_corners(&mut self, bed_width_mm: f32, bed_height_mm: f32) {
+        let w = self.sheet_width_mm.max(10.0);
+        let h = self.sheet_height_mm.max(10.0);
+        let x0 = (bed_width_mm - w) * 0.5;
+        let y0 = (bed_height_mm - h) * 0.5;
+        self.sheet_points_bed = [
             Pos2::new(x0, y0),
-            Pos2::new(x1, y0),
-            Pos2::new(x1, y1),
-            Pos2::new(x0, y1),
+            Pos2::new(x0 + w, y0),
+            Pos2::new(x0 + w, y0 + h),
+            Pos2::new(x0, y0 + h),
         ];
+        self.sheet_initialized = true;
     }
 
     pub fn apply_sheet_preset(&mut self, preset: SheetPreset) {
@@ -317,23 +321,18 @@ impl PerspectiveCalibration {
 
         let tex = ctx.load_texture("bed_photo_rectified", color_img, egui::TextureOptions::LINEAR);
         self.rectified_texture = Some(tex);
+        self.rectified_bed_size = (target_w as f32, target_h as f32);
         self.is_rectified = true;
+        if !self.sheet_initialized {
+            self.reset_sheet_corners(target_w as f32, target_h as f32);
+        }
 
         Ok(())
     }
 
-    /// Projects the four sheet corners from the photo into bed millimeters.
+    /// Sheet corners in bed millimeters, available after bed rectification.
     pub fn sheet_corners_bed(&self) -> Option<[Pos2; 4]> {
-        let h = self.homography_matrix.as_ref()?;
-        let mut out = [Pos2::ZERO; 4];
-        for (i, p) in self.sheet_points_norm.iter().enumerate() {
-            let v = h * Vector3::new(p.x as f64, p.y as f64, 1.0);
-            if v.z.abs() < 1e-9 {
-                return None;
-            }
-            out[i] = Pos2::new((v.x / v.z) as f32, (v.y / v.z) as f32);
-        }
-        Some(out)
+        self.is_rectified.then_some(self.sheet_points_bed)
     }
 
     /// Maps physical sheet millimeters to bed millimeters using the sheet quad.
@@ -398,31 +397,34 @@ impl PerspectiveCalibration {
         // Fill background: #121214
         painter.rect_filled(canvas_rect, 0.0, Color32::from_rgb(18, 18, 20));
 
-        let tex = match &self.original_texture {
-            Some(t) => t,
-            None => {
-                painter.text(
-                    canvas_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "Фотография стола не загружена.\nНажмите 'Загрузить фото' на панели справа.",
-                    egui::FontId::proportional(15.0),
-                    Color32::from_rgb(161, 161, 170),
-                );
+        let (tex, img_w, img_h) = if self.is_rectified {
+            let Some(tex) = self.rectified_texture.as_ref() else {
                 return;
-            }
+            };
+            (tex, self.rectified_bed_size.0.max(1.0), self.rectified_bed_size.1.max(1.0))
+        } else {
+            let tex = match &self.original_texture {
+                Some(t) => t,
+                None => {
+                    painter.text(
+                        canvas_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Фотография стола не загружена.\nНажмите 'Загрузить фото' на панели справа.",
+                        egui::FontId::proportional(15.0),
+                        Color32::from_rgb(161, 161, 170),
+                    );
+                    return;
+                }
+            };
+            (tex, self.image_width as f32, self.image_height as f32)
         };
 
-        // Compute aspect-fit rect for the photo inside canvas
-        let img_w = self.image_width as f32;
-        let img_h = self.image_height as f32;
         let scale = ((canvas_rect.width() - 40.0) / img_w)
             .min((canvas_rect.height() - 40.0) / img_h)
             .max(0.01);
-
         let draw_size = Vec2::new(img_w * scale, img_h * scale);
         let img_rect = Rect::from_center_size(canvas_rect.center(), draw_size);
 
-        // Draw photo
         painter.image(
             tex.id(),
             img_rect,
@@ -430,94 +432,116 @@ impl PerspectiveCalibration {
             Color32::WHITE,
         );
 
-        // Map normalized points to screen
         let to_screen = |norm: Pos2| -> Pos2 {
             Pos2::new(
                 img_rect.min.x + norm.x * img_rect.width(),
                 img_rect.min.y + norm.y * img_rect.height(),
             )
         };
-
-        let bed_pts: [Pos2; 4] = [
-            to_screen(self.points_norm[0]),
-            to_screen(self.points_norm[1]),
-            to_screen(self.points_norm[2]),
-            to_screen(self.points_norm[3]),
-        ];
-        let sheet_pts: [Pos2; 4] = [
-            to_screen(self.sheet_points_norm[0]),
-            to_screen(self.sheet_points_norm[1]),
-            to_screen(self.sheet_points_norm[2]),
-            to_screen(self.sheet_points_norm[3]),
-        ];
-
-        let bed_stroke = egui::Stroke::new(1.5_f32, Color32::from_rgb(59, 130, 246));
-        let sheet_stroke = egui::Stroke::new(2.0_f32, Color32::from_rgb(16, 185, 129));
-        for i in 0..4 {
-            let next = (i + 1) % 4;
-            painter.line_segment([bed_pts[i], bed_pts[next]], bed_stroke);
-            painter.line_segment([sheet_pts[i], sheet_pts[next]], sheet_stroke);
-        }
-
-        let handle_radius = 12.0;
-        let sheet_radius = 9.0;
-        let bed_labels = [
-            ("1: BL", Color32::from_rgb(239, 68, 68)),
-            ("2: BR", Color32::from_rgb(245, 158, 11)),
-            ("3: TR", Color32::from_rgb(16, 185, 129)),
-            ("4: TL", Color32::from_rgb(59, 130, 246)),
-        ];
-        let sheet_labels = [
-            ("Sheet BL", Color32::from_rgb(20, 184, 166)),
-            ("Sheet BR", Color32::from_rgb(20, 184, 166)),
-            ("Sheet TR", Color32::from_rgb(20, 184, 166)),
-            ("Sheet TL", Color32::from_rgb(20, 184, 166)),
-        ];
-
         let mouse_pos = ui.input(|i| i.pointer.interact_pos());
         let pointer_down = ui.input(|i| i.pointer.primary_down());
+        let handle_radius = 12.0;
 
-        if pointer_down {
-            if let Some(active) = self.active_sheet_point_idx {
-                if let Some(m_pos) = mouse_pos {
-                    let norm_x = ((m_pos.x - img_rect.min.x) / img_rect.width()).clamp(0.0, 1.0);
-                    let norm_y = ((m_pos.y - img_rect.min.y) / img_rect.height()).clamp(0.0, 1.0);
-                    self.sheet_points_norm[active] = Pos2::new(norm_x, norm_y);
-                }
-            } else if let Some(active) = self.active_point_idx {
-                if let Some(m_pos) = mouse_pos {
-                    let norm_x = ((m_pos.x - img_rect.min.x) / img_rect.width()).clamp(0.0, 1.0);
-                    let norm_y = ((m_pos.y - img_rect.min.y) / img_rect.height()).clamp(0.0, 1.0);
-                    self.points_norm[active] = Pos2::new(norm_x, norm_y);
-                }
-            } else if let Some(m_pos) = mouse_pos {
-                let mut nearest: Option<(f32, bool, usize)> = None;
-                for (idx, &pt) in bed_pts.iter().enumerate() {
-                    let d = pt.distance(m_pos);
-                    if d <= handle_radius * 1.5 && nearest.is_none_or(|(best, _, _)| d < best) {
-                        nearest = Some((d, false, idx));
-                    }
-                }
-                for (idx, &pt) in sheet_pts.iter().enumerate() {
-                    let d = pt.distance(m_pos);
-                    if d <= sheet_radius * 1.6 && nearest.is_none_or(|(best, _, _)| d < best) {
-                        nearest = Some((d, true, idx));
-                    }
-                }
-                if let Some((_, is_sheet, idx)) = nearest {
-                    if is_sheet {
-                        self.active_sheet_point_idx = Some(idx);
-                    } else {
-                        self.active_point_idx = Some(idx);
-                    }
-                }
+        if !self.is_rectified {
+            let bed_pts: [Pos2; 4] = [
+                to_screen(self.points_norm[0]),
+                to_screen(self.points_norm[1]),
+                to_screen(self.points_norm[2]),
+                to_screen(self.points_norm[3]),
+            ];
+            let bed_stroke = egui::Stroke::new(1.5_f32, Color32::from_rgb(59, 130, 246));
+            for i in 0..4 {
+                painter.line_segment([bed_pts[i], bed_pts[(i + 1) % 4]], bed_stroke);
             }
+            let bed_labels = [
+                ("1: BL", Color32::from_rgb(239, 68, 68)),
+                ("2: BR", Color32::from_rgb(245, 158, 11)),
+                ("3: TR", Color32::from_rgb(16, 185, 129)),
+                ("4: TL", Color32::from_rgb(59, 130, 246)),
+            ];
+            if pointer_down {
+                if let Some(active) = self.active_point_idx {
+                    if let Some(m_pos) = mouse_pos {
+                        let norm_x = ((m_pos.x - img_rect.min.x) / img_rect.width()).clamp(0.0, 1.0);
+                        let norm_y = ((m_pos.y - img_rect.min.y) / img_rect.height()).clamp(0.0, 1.0);
+                        self.points_norm[active] = Pos2::new(norm_x, norm_y);
+                    }
+                } else if let Some(m_pos) = mouse_pos {
+                    for (idx, &pt) in bed_pts.iter().enumerate() {
+                        if pt.distance(m_pos) <= handle_radius * 1.5 {
+                            self.active_point_idx = Some(idx);
+                            break;
+                        }
+                    }
+                }
+            } else {
+                self.active_point_idx = None;
+            }
+            self.draw_calibration_handle(&painter, mouse_pos, bed_pts, &bed_labels, handle_radius, 0.0, false);
         } else {
-            self.active_point_idx = None;
-            self.active_sheet_point_idx = None;
+            let (bw, bh) = self.rectified_bed_size;
+            let to_sheet_screen = |bed: Pos2| -> Pos2 {
+                let norm = Pos2::new(bed.x / bw.max(1.0), 1.0 - bed.y / bh.max(1.0));
+                to_screen(norm)
+            };
+            let sheet_pts: [Pos2; 4] = [
+                to_sheet_screen(self.sheet_points_bed[0]),
+                to_sheet_screen(self.sheet_points_bed[1]),
+                to_sheet_screen(self.sheet_points_bed[2]),
+                to_sheet_screen(self.sheet_points_bed[3]),
+            ];
+            let sheet_stroke = egui::Stroke::new(2.0_f32, Color32::from_rgb(16, 185, 129));
+            for i in 0..4 {
+                painter.line_segment([sheet_pts[i], sheet_pts[(i + 1) % 4]], sheet_stroke);
+            }
+            let sheet_radius = 9.0;
+            let sheet_labels = [
+                ("Sheet BL", Color32::from_rgb(20, 184, 166)),
+                ("Sheet BR", Color32::from_rgb(20, 184, 166)),
+                ("Sheet TR", Color32::from_rgb(20, 184, 166)),
+                ("Sheet TL", Color32::from_rgb(20, 184, 166)),
+            ];
+            if pointer_down {
+                if let Some(active) = self.active_sheet_point_idx {
+                    if let Some(m_pos) = mouse_pos {
+                        let norm_x = ((m_pos.x - img_rect.min.x) / img_rect.width()).clamp(0.0, 1.0);
+                        let norm_y = ((m_pos.y - img_rect.min.y) / img_rect.height()).clamp(0.0, 1.0);
+                        self.sheet_points_bed[active] =
+                            Pos2::new(norm_x * bw, (1.0 - norm_y) * bh);
+                    }
+                } else if let Some(m_pos) = mouse_pos {
+                    for (idx, &pt) in sheet_pts.iter().enumerate() {
+                        if pt.distance(m_pos) <= sheet_radius * 1.6 {
+                            self.active_sheet_point_idx = Some(idx);
+                            break;
+                        }
+                    }
+                }
+            } else {
+                self.active_sheet_point_idx = None;
+            }
+            self.draw_calibration_handle(&painter, mouse_pos, sheet_pts, &sheet_labels, sheet_radius, 12.0, true);
         }
+    }
 
-        let draw_handle = |pt: Pos2, radius: f32, col: Color32, label: &str, active: bool, label_dy: f32| {
+    fn draw_calibration_handle(
+        &self,
+        painter: &egui::Painter,
+        mouse_pos: Option<Pos2>,
+        pts: [Pos2; 4],
+        labels: &[(&str, Color32); 4],
+        radius: f32,
+        label_dy: f32,
+        is_sheet: bool,
+    ) {
+        for i in 0..4 {
+            let pt = pts[i];
+            let col = labels[i].1;
+            let active = if is_sheet {
+                self.active_sheet_point_idx == Some(i)
+            } else {
+                self.active_point_idx == Some(i)
+            };
             let is_hovered = mouse_pos.is_some_and(|m| m.distance(pt) <= radius * 1.5);
             let r = if active || is_hovered { radius + 3.0 } else { radius };
             let border = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 200);
@@ -532,30 +556,9 @@ impl PerspectiveCalibration {
             painter.text(
                 label_pos,
                 egui::Align2::LEFT_TOP,
-                label,
+                labels[i].0,
                 egui::FontId::monospace(10.0),
                 Color32::from_rgba_unmultiplied(244, 244, 245, 220),
-            );
-        };
-
-        for i in 0..4 {
-            draw_handle(
-                bed_pts[i],
-                handle_radius,
-                bed_labels[i].1,
-                bed_labels[i].0,
-                self.active_point_idx == Some(i),
-                -10.0,
-            );
-        }
-        for i in 0..4 {
-            draw_handle(
-                sheet_pts[i],
-                sheet_radius,
-                sheet_labels[i].1,
-                sheet_labels[i].0,
-                self.active_sheet_point_idx == Some(i),
-                12.0,
             );
         }
     }
@@ -566,7 +569,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sheet_presets_and_projection_follow_bed_homography() {
+    fn sheet_presets_and_centered_bed_corners() {
         let mut cal = PerspectiveCalibration::default();
         cal.apply_sheet_preset(SheetPreset::A5);
         assert_eq!((cal.sheet_width_mm, cal.sheet_height_mm), (148.0, 210.0));
@@ -574,43 +577,29 @@ mod tests {
         assert_eq!((cal.sheet_width_mm, cal.sheet_height_mm), (210.0, 148.0));
         assert_eq!(cal.sheet_preset, SheetPreset::Custom);
 
-        // Identity-like image->bed mapping: image bottom row is bed Y=0.
-        cal.points_norm = [
-            Pos2::new(0.0, 1.0),
-            Pos2::new(1.0, 1.0),
-            Pos2::new(1.0, 0.0),
-            Pos2::new(0.0, 0.0),
-        ];
-        cal.sheet_points_norm = [
-            Pos2::new(0.25, 0.75),
-            Pos2::new(0.75, 0.75),
-            Pos2::new(0.75, 0.25),
-            Pos2::new(0.25, 0.25),
-        ];
-        assert!(cal.compute_homography(200.0, 200.0).is_some());
+        cal.sheet_width_mm = 100.0;
+        cal.sheet_height_mm = 80.0;
+        cal.reset_sheet_corners(200.0, 200.0);
+        cal.is_rectified = true;
         let corners = cal.sheet_corners_bed().expect("sheet corners");
-        assert!((corners[0].x - 50.0).abs() < 1e-3 && (corners[0].y - 50.0).abs() < 1e-3);
-        assert!((corners[2].x - 150.0).abs() < 1e-3 && (corners[2].y - 150.0).abs() < 1e-3);
+        assert!((corners[0].x - 50.0).abs() < 1e-3 && (corners[0].y - 60.0).abs() < 1e-3);
+        assert!((corners[1].x - 150.0).abs() < 1e-3 && (corners[1].y - 60.0).abs() < 1e-3);
+        assert!((corners[2].x - 150.0).abs() < 1e-3 && (corners[2].y - 140.0).abs() < 1e-3);
+        assert!((corners[3].x - 50.0).abs() < 1e-3 && (corners[3].y - 140.0).abs() < 1e-3);
     }
 
     #[test]
     fn notebook_lines_follow_sheet_size_and_rotation() {
         let mut cal = PerspectiveCalibration::default();
-        cal.points_norm = [
-            Pos2::new(0.0, 1.0),
-            Pos2::new(1.0, 1.0),
-            Pos2::new(1.0, 0.0),
-            Pos2::new(0.0, 0.0),
-        ];
-        cal.sheet_points_norm = [
-            Pos2::new(0.25, 0.75),
-            Pos2::new(0.75, 0.75),
-            Pos2::new(0.75, 0.25),
-            Pos2::new(0.25, 0.25),
+        cal.is_rectified = true;
+        cal.sheet_points_bed = [
+            Pos2::new(50.0, 50.0),
+            Pos2::new(150.0, 50.0),
+            Pos2::new(150.0, 150.0),
+            Pos2::new(50.0, 150.0),
         ];
         cal.sheet_width_mm = 100.0;
         cal.sheet_height_mm = 100.0;
-        cal.compute_homography(200.0, 200.0).unwrap();
         assert!(cal.sheet_rotation_deg().abs() < 1e-3);
         let lines = cal.notebook_lines_bed(10.0, 10.0, 10.0, 10.0, 10.0);
         let first = lines[0];

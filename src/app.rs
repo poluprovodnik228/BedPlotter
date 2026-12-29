@@ -1617,91 +1617,131 @@ impl BedPlotterApp {
             }
 
             if app.calibration.original_texture.is_some() {
-                ui.add_space(6.0);
-                let sheet_label = match lang {
-                    Language::Russian => "Размер листа на столе:",
-                    Language::English => "Sheet size on the bed:",
-                };
-                ui.label(RichText::new(sheet_label).small().color(Color32::from_rgb(161, 161, 170)));
-                ui.horizontal_wrapped(|ui| {
-                    for preset in SheetPreset::ALL {
-                        let selected = app.calibration.sheet_preset == preset;
-                        if ui.selectable_label(selected, preset.name()).clicked() && !selected {
-                            app.calibration.apply_sheet_preset(preset);
+                let bw = app.config.bed_width;
+                let bh = app.config.bed_height;
+                let mm_suf = format!(" {}", Tr::unit_mm(lang));
+
+                if !app.calibration.is_rectified {
+                    let step1 = match lang {
+                        Language::Russian => "Шаг 1. Обведите синими точками четыре угла стола. После этого фото будет выровнено и обрезано по столу.",
+                        Language::English => "Step 1. Mark the four bed corners with the blue handles. The photo will then be rectified and cropped to the bed.",
+                    };
+                    ui.label(RichText::new(step1).small().color(Color32::from_rgb(161, 161, 170)));
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(Tr::reset_points(lang)).clicked() {
+                            app.calibration.reset_corners();
+                        }
+                    });
+                    ui.add_space(8.0);
+                    let rectify_label = match lang {
+                        Language::Russian => "1. Выровнять и обрезать стол",
+                        Language::English => "1. Rectify and crop bed",
+                    };
+                    let btn_rectify = egui::Button::new(
+                        RichText::new(rectify_label).color(Color32::from_rgb(244, 244, 245)),
+                    )
+                    .fill(Color32::from_rgb(59, 130, 246))
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(6.0));
+                    if ui.add_sized([ui.available_width(), 32.0], btn_rectify).clicked() {
+                        match app.calibration.rectify(ctx, bw as f64, bh as f64) {
+                            Ok(()) => {
+                                app.mode = AppMode::Calibration;
+                                app.status_message = match lang {
+                                    Language::Russian => "Стол выровнен и обрезан. Теперь обведите зелёными точками лист.".to_string(),
+                                    Language::English => "Bed rectified and cropped. Now mark the sheet with the green handles.".to_string(),
+                                };
+                            }
+                            Err(error) => app.status_message = error,
                         }
                     }
-                });
-                let mm_suf = format!(" {}", Tr::unit_mm(lang));
-                ui.horizontal(|ui| {
-                    let mut w = app.calibration.sheet_width_mm;
-                    let mut h = app.calibration.sheet_height_mm;
-                    let w_changed = ui
-                        .add(egui::DragValue::new(&mut w).speed(0.5).range(20.0..=1000.0).suffix(&mm_suf))
-                        .changed();
-                    ui.label("×");
-                    let h_changed = ui
-                        .add(egui::DragValue::new(&mut h).speed(0.5).range(20.0..=1000.0).suffix(&mm_suf))
-                        .changed();
-                    if w_changed || h_changed {
-                        app.calibration.sheet_width_mm = w;
-                        app.calibration.sheet_height_mm = h;
-                        app.calibration.sheet_preset = SheetPreset::Custom;
-                    }
-                    let rotate_tip = match lang {
-                        Language::Russian => "Повернуть лист на 90°",
-                        Language::English => "Rotate sheet by 90°",
+                } else {
+                    let step2 = match lang {
+                        Language::Russian => "Шаг 2. На выровненном столе обведите зелёными точками границы листа и выберите его размер.",
+                        Language::English => "Step 2. On the cropped bed, mark the sheet borders with the green handles and choose its size.",
                     };
-                    if ui.button("⇄").on_hover_text(rotate_tip).clicked() {
-                        app.calibration.swap_sheet_orientation();
-                    }
-                });
-                let corners_hint = match lang {
-                    Language::Russian => "Зелёные точки — углы листа, синие — углы стола.",
-                    Language::English => "Green handles mark the sheet corners, blue handles mark the bed corners.",
-                };
-                ui.label(RichText::new(corners_hint).small().color(Color32::from_rgb(140, 140, 150)));
-
-                ui.horizontal(|ui| {
-                    if ui.button(Tr::reset_points(lang)).clicked() {
-                        app.calibration.reset_corners();
-                    }
-                    let reset_sheet = match lang {
-                        Language::Russian => "Сбросить лист",
-                        Language::English => "Reset sheet",
+                    ui.label(RichText::new(step2).small().color(Color32::from_rgb(161, 161, 170)));
+                    ui.add_space(4.0);
+                    let sheet_label = match lang {
+                        Language::Russian => "Размер листа:",
+                        Language::English => "Sheet size:",
                     };
-                    if ui.button(reset_sheet).clicked() {
-                        app.calibration.reset_sheet_corners();
-                    }
-                });
-
-                ui.add_space(8.0);
-                let btn_rectify = egui::Button::new(
-                    RichText::new(Tr::rectify_perspective(lang))
-                        .color(Color32::from_rgb(244, 244, 245)),
-                )
-                .fill(Color32::from_rgb(59, 130, 246)) // #3b82f6
-                .stroke(Stroke::NONE)
-                .rounding(Rounding::same(6.0));
-
-                if ui.add_sized([ui.available_width(), 32.0], btn_rectify).clicked() {
-                    let bw = app.config.bed_width as f64;
-                    let bh = app.config.bed_height as f64;
-                    if let Ok(()) = app.calibration.rectify(ctx, bw, bh) {
+                    ui.label(RichText::new(sheet_label).small().color(Color32::from_rgb(161, 161, 170)));
+                    ui.horizontal_wrapped(|ui| {
+                        for preset in SheetPreset::ALL {
+                            let selected = app.calibration.sheet_preset == preset;
+                            if ui.selectable_label(selected, preset.name()).clicked() && !selected {
+                                app.calibration.apply_sheet_preset(preset);
+                                app.calibration.reset_sheet_corners(bw, bh);
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        let mut w = app.calibration.sheet_width_mm;
+                        let mut h = app.calibration.sheet_height_mm;
+                        let w_changed = ui
+                            .add(egui::DragValue::new(&mut w).speed(0.5).range(20.0..=1000.0).suffix(&mm_suf))
+                            .changed();
+                        ui.label("×");
+                        let h_changed = ui
+                            .add(egui::DragValue::new(&mut h).speed(0.5).range(20.0..=1000.0).suffix(&mm_suf))
+                            .changed();
+                        if w_changed || h_changed {
+                            app.calibration.sheet_width_mm = w;
+                            app.calibration.sheet_height_mm = h;
+                            app.calibration.sheet_preset = SheetPreset::Custom;
+                        }
+                        let rotate_tip = match lang {
+                            Language::Russian => "Повернуть лист на 90°",
+                            Language::English => "Rotate sheet by 90°",
+                        };
+                        if ui.button("⇄").on_hover_text(rotate_tip).clicked() {
+                            app.calibration.swap_sheet_orientation();
+                            app.calibration.reset_sheet_corners(bw, bh);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        let reset_sheet = match lang {
+                            Language::Russian => "Сбросить лист",
+                            Language::English => "Reset sheet",
+                        };
+                        if ui.button(reset_sheet).clicked() {
+                            app.calibration.reset_sheet_corners(bw, bh);
+                        }
+                        let back_label = match lang {
+                            Language::Russian => "Изменить углы стола",
+                            Language::English => "Edit bed corners",
+                        };
+                        if ui.button(back_label).clicked() {
+                            app.calibration.is_rectified = false;
+                            app.calibration.active_sheet_point_idx = None;
+                            app.calibration.active_point_idx = None;
+                        }
+                    });
+                    ui.add_space(6.0);
+                    let to_bed_label = match lang {
+                        Language::Russian => "2. Перейти к столу",
+                        Language::English => "2. Go to the bed",
+                    };
+                    let btn_bed = egui::Button::new(
+                        RichText::new(to_bed_label).color(Color32::from_rgb(244, 244, 245)),
+                    )
+                    .fill(Color32::from_rgb(16, 185, 129))
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(6.0));
+                    if ui.add_sized([ui.available_width(), 30.0], btn_bed).clicked() {
                         app.mode = AppMode::BedView;
                         app.status_message = match lang {
-                            Language::Russian => "Перспектива выровнена!".to_string(),
-                            Language::English => "Perspective rectified!".to_string(),
+                            Language::Russian => "Лист и линии тетради готовы.".to_string(),
+                            Language::English => "Sheet and notebook lines are ready.".to_string(),
                         };
                     }
-                }
-
-                if app.calibration.is_rectified {
-                    ui.add_space(6.0);
+                    ui.separator();
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(Tr::opacity(lang)).small().color(Color32::from_rgb(161, 161, 170)));
                         ui.add(egui::Slider::new(&mut app.calibration.photo_opacity, 0.0..=1.0));
                     });
-                    ui.separator();
                     let notebook_label = match lang {
                         Language::Russian => "Виртуальные линии тетради",
                         Language::English => "Virtual notebook lines",
