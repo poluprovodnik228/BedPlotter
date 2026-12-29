@@ -1160,6 +1160,23 @@ mod tests {
     }
 
     #[test]
+    fn profile_capitals_match_w_cap_height() {
+        let p = profile();
+        let target = p.cap_height;
+        for v in &p.variants {
+            let Some(ch) = v.character() else { continue };
+            if !ch.is_uppercase() {
+                continue;
+            }
+            let ys = v.strokes.iter().flatten().map(|pt| pt[1]);
+            let min_y = ys.clone().fold(f32::INFINITY, f32::min);
+            let max_y = ys.fold(f32::NEG_INFINITY, f32::max);
+            assert!((max_y - min_y - target).abs() < 0.005, "{ch}: height {}", max_y - min_y);
+            assert!(min_y.abs() < 0.005, "{ch}: baseline {}", min_y);
+        }
+    }
+
+    #[test]
     fn profile_covers_the_complete_polish_worksheet_alphabet() {
         let all = "AĄBCĆDEĘFGHIJKLŁMNŃOÓPRSŚTUWYZŹŻaąbcćdeęfghijklłmnńoóprsśtuwyzźż0123456789.,!?;:-";
         assert!(missing_chars(all).is_empty(), "missing: {:?}", missing_chars(all));
