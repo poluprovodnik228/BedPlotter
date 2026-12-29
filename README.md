@@ -31,6 +31,7 @@
   - Real-time travel/draw playback simulation with play/pause and progress scrubbing.
   - Accurate metrics: draw distance, travel distance, segment count, and exact time estimates.
 - 📷 **Homography Bed Photo Calibration:** 3×3 projective homography transformation (`nalgebra`) with bilinear texture interpolation for 1:1 camera-to-bed alignment.
+- 📄 **Sheet corners and notebook lines:** trace both the bed and a physical sheet in the calibration photo, pick A4/A5/Letter or a custom size, then align text automatically to virtual ruled lines on that sheet.
 - 🖨️ **Pre-tuned Printer Profiles:**
   - **Anycubic Kobra 1** (222×222 mm, pre-configured Z-axis / Servo pen offsets).
   - Anycubic Kobra 2 / Neo / Go (220×220 mm).
@@ -86,6 +87,18 @@ cargo test
 | `Esc` | Cancel current tool / Return to Select |
 
 ---
+
+## Sheet on the bed and virtual notebook lines
+
+In the **Calibrate** tab load a photo of the bed. Blue handles mark the four corners of the printer bed; green handles mark the four corners of the sheet lying on it. Choose the sheet size with the **A4 / A5 / Letter / Custom** buttons (or type width × height and use `⇄` to rotate). Press **Rectify perspective** to unwrap the photo into bed coordinates.
+
+In the bed view BedPlotter draws the sheet outline (green) and virtual notebook lines (blue). Configure them in the Calibrate card:
+
+- show/hide notebook lines;
+- line spacing (default 10 mm);
+- left, right, top and bottom margins.
+
+When notebook lines are visible and the photo is rectified, adding text in the **Text** tool places it on the next free ruled line inside the sheet, follows the sheet rotation, and automatically picks a text height whose line step equals the line spacing. Multi-line text stays aligned to the rules, and editing the text preserves its left-baseline anchor. Turn notebook lines off to return to free placement in the bed center.
 
 ## Handwriting samples and custom fonts
 
