@@ -371,7 +371,7 @@ fn place_text_on_sheet(app: &mut BedPlotterApp, text: &str, h_str: f32) -> bool 
         return false;
     };
     let rotation = app.calibration.sheet_rotation_deg();
-    let auto_size = (spacing / text_line_height_factor(app.font_style)).clamp(3.0, 30.0);
+    let auto_size = (spacing / text_line_height_factor(app.font_style)).clamp(2.0, 30.0);
     app.text_size_mm = auto_size;
     app.vector_doc.add_text_on_baseline(
         text,
@@ -381,6 +381,111 @@ fn place_text_on_sheet(app: &mut BedPlotterApp, text: &str, h_str: f32) -> bool 
         app.font_style,
         h_str,
     );
+    true
+}
+
+/// Replaces all text blocks with one wrapped block distributed over ruled lines.
+fn layout_all_text_on_sheet(app: &mut BedPlotterApp, lang: Language) -> bool {
+    if !app.notebook_visible || !app.calibration.is_rectified || app.calibration.sheet_corners_bed().is_none() {
+        app.status_message = match lang {
+            Language::Russian => "Сначала выровняйте стол, обведите лист и включите линии тетради.".to_string(),
+            Language::English => "First rectify the bed, trace the sheet and enable notebook lines.".to_string(),
+        };
+        return false;
+    }
+    let mut pieces: Vec<String> = app
+        .vector_doc
+        .items
+        .iter()
+        .filter_map(|item| item.text_data.as_ref())
+        .map(|data| data.text.trim_end().to_string())
+        .filter(|text| !text.is_empty())
+        .collect();
+    if pieces.is_empty() && !app.text_input.trim().is_empty() {
+        pieces.push(app.text_input.trim_end().to_string());
+    }
+    if pieces.is_empty() {
+        app.status_message = match lang {
+            Language::Russian => "Нет текста для распределения.".to_string(),
+            Language::English => "No text to distribute.".to_string(),
+        };
+        return false;
+    }
+
+    let spacing = app.notebook_line_spacing_mm.max(2.0);
+    let top = (app.calibration.sheet_height_mm - app.notebook_margin_top_mm).max(0.0);
+    let bottom = app.notebook_margin_bottom_mm.max(0.0);
+    let mut line_ys = Vec::new();
+    let mut y = top - spacing;
+    while y >= bottom - 0.01 {
+        line_ys.push(y);
+        y -= spacing;
+    }
+    if line_ys.is_empty() {
+        return false;
+    }
+
+    let style = app
+        .vector_doc
+        .selected_text_data()
+        .map(|data| data.style)
+        .unwrap_or(app.font_style);
+    app.font_style = style;
+    let h_str = if app.humanizer_enabled && !style.is_handwriting() {
+        app.humanizer_strength
+    } else {
+        0.0
+    };
+    let auto_size = (spacing / text_line_height_factor(style)).clamp(2.0, 30.0);
+    let max_width = (app.calibration.sheet_width_mm
+        - app.notebook_margin_left_mm
+        - app.notebook_margin_right_mm)
+        .max(10.0);
+    let joined = pieces.join("\n");
+    let lines = crate::vector::loader::wrap_text_to_width(&joined, auto_size, style, max_width);
+    let wrapped = lines.join("\n");
+    let line_count = lines.len();
+    let overflow = line_count > line_ys.len();
+
+    app.vector_doc.items.retain(|item| item.text_data.is_none());
+    app.vector_doc.selected_index = None;
+    app.vector_doc.version = app.vector_doc.version.wrapping_add(1);
+    app.vector_doc.sync_from_selected();
+
+    let Some(anchor) = app
+        .calibration
+        .sheet_to_bed(app.notebook_margin_left_mm, line_ys[0])
+    else {
+        return false;
+    };
+    let rotation = app.calibration.sheet_rotation_deg();
+    app.text_input = wrapped.clone();
+    app.text_size_mm = auto_size;
+    app.vector_doc.add_text_on_baseline(&wrapped, auto_size, anchor, rotation, style, h_str);
+    app.status_message = match lang {
+        Language::Russian => {
+            if overflow {
+                format!(
+                    "Текст разложен на {} строк, но на лист помещается только {} — уменьшите текст или шаг строк.",
+                    line_count,
+                    line_ys.len()
+                )
+            } else {
+                format!("Весь текст распределён по {} строкам листа.", line_count)
+            }
+        }
+        Language::English => {
+            if overflow {
+                format!(
+                    "Text wrapped into {} lines, but the sheet fits only {} — reduce text or line spacing.",
+                    line_count,
+                    line_ys.len()
+                )
+            } else {
+                format!("All text distributed across {} sheet lines.", line_count)
+            }
+        }
+    };
     true
 }
 
@@ -1068,6 +1173,36 @@ impl BedPlotterApp {
                             Language::Russian => format!("Новый текст: \"{}\"", app.text_input),
                             Language::English => format!("New text: \"{}\"", app.text_input),
                         };
+                    }
+                    ui.add_space(4.0);
+                    let layout_label = match lang {
+                        Language::Russian => "Разложить весь текст по строкам",
+                        Language::English => "Distribute all text across lines",
+                    };
+                    let has_text = app.vector_doc.items.iter().any(|item| item.text_data.is_some())
+                        || !app.text_input.trim().is_empty();
+                    let can_layout = has_text
+                        && app.notebook_visible
+                        && app.calibration.is_rectified
+                        && app.calibration.sheet_corners_bed().is_some();
+                    let layout_btn = egui::Button::new(RichText::new(layout_label).color(Color32::from_rgb(244, 244, 245)))
+                        .fill(Color32::from_rgb(39, 39, 42))
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(63, 63, 70)))
+                        .rounding(Rounding::same(6.0));
+                    let layout_tip = match lang {
+                        Language::Russian => "Собрать все текстовые блоки, перенести строки по ширине листа и поставить на строки тетради",
+                        Language::English => "Combine all text blocks, wrap lines to sheet width and place them on notebook lines",
+                    };
+                    if ui
+                        .add_enabled(can_layout, layout_btn)
+                        .on_hover_text(layout_tip)
+                        .on_disabled_hover_text(match lang {
+                            Language::Russian => "Сначала выровняйте стол, обведите лист и включите линии тетради",
+                            Language::English => "Rectify the bed, trace the sheet and enable notebook lines first",
+                        })
+                        .clicked()
+                    {
+                        layout_all_text_on_sheet(app, lang);
                     }
                 }
                 ToolId::Rectangle => {

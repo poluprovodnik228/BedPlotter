@@ -75,6 +75,62 @@ fn render_centered_text(
     (polylines, baseline_left)
 }
 
+/// Measures the ink width of one line using the same font renderer as the plotter.
+pub fn measure_text_width_mm(text: &str, font_size_mm: f32, style: FontStyle) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let lines = StrokeFont::render_text_styled(text, font_size_mm, style);
+    let (mut min_x, mut max_x) = (f32::MAX, f32::MIN);
+    for p in &lines {
+        for pt in &p.points {
+            min_x = min_x.min(pt.x);
+            max_x = max_x.max(pt.x);
+        }
+    }
+    if min_x <= max_x { max_x - min_x } else { 0.0 }
+}
+
+/// Greedily wraps text to the available sheet width, preserving explicit newlines.
+pub fn wrap_text_to_width(
+    text: &str,
+    font_size_mm: f32,
+    style: FontStyle,
+    max_width_mm: f32,
+) -> Vec<String> {
+    let max_width = max_width_mm.max(1.0);
+    let mut out = Vec::new();
+    for paragraph in text.split('\n') {
+        if paragraph.trim().is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            let candidate = if line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{line} {word}")
+            };
+            if !line.is_empty()
+                && measure_text_width_mm(&candidate, font_size_mm, style) > max_width
+            {
+                out.push(line);
+                line = word.to_string();
+            } else {
+                line = candidate;
+            }
+        }
+        if !line.is_empty() {
+            out.push(line);
+        }
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
 fn rotate_vec2(v: (f32, f32), rotation_deg: f32) -> (f32, f32) {
     let r = rotation_deg.to_radians();
     let (s, c) = (r.sin(), r.cos());
@@ -1148,4 +1204,22 @@ mod tests {
             assert_eq!(got.points, expected.points);
         }
     }
+    #[test]
+    fn text_wraps_to_sheet_width_and_keeps_paragraphs() {
+        let text = "aaa bbb ccc ddd\n\nsecond para";
+        let lines = wrap_text_to_width(text, 6.0, FontStyle::TechnicalGost, 40.0);
+        assert!(lines.len() >= 3, "lines: {lines:?}");
+        assert!(lines.iter().any(|l| l.is_empty()), "blank paragraph lost: {lines:?}");
+        for line in &lines {
+            assert!(
+                measure_text_width_mm(line, 6.0, FontStyle::TechnicalGost) <= 40.05,
+                "line too wide: {line:?}"
+            );
+        }
+        let joined = lines.join(" ");
+        for word in ["aaa", "bbb", "ccc", "ddd", "second", "para"] {
+            assert!(joined.contains(word), "word lost: {word}");
+        }
+    }
+
 }
