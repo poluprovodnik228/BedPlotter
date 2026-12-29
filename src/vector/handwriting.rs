@@ -1160,6 +1160,12 @@ mod tests {
     }
 
     #[test]
+    fn profile_has_recovered_digits_punctuation_and_capitals() {
+        assert!(missing_chars("0123456789? : K N T Z Ż C D G J P S W").is_empty());
+        assert_eq!(missing_chars("A B; -"), vec!['A', 'B', ';', '-']);
+    }
+
+    #[test]
     fn renders_all_native_polish_lowercase_letters() {
         let alphabet = "aąbcćdeęfghijklłmnńoóprsśtuwyzźż";
         assert!(missing_chars(alphabet).is_empty());
@@ -1182,6 +1188,7 @@ mod tests {
             ("readability", "świecie\nWiesz,\npoczekaj."),
             ("alphabet", "a ą b c ć d e ę f g h i j\nk l ł m n ń o ó p r s ś\nt u w y z ź ż C D G J P S W"),
             ("coverage", "Samochód czeka.\nCzesia czeka na przystanku.\nJutro będzie padać.\nPóźną jesienią Grześ czyta.\nWsiadam do pociągu, a Dżem z wiśni pachnie."),
+            ("remaining", "Tak, Krysia ma 8:30? 24679.\nNa Żółtym: 015? 24679."),
             ("a", "a"),
             ("czeka", "czeka"), ("posluchaj", "posłuchaj"), ("schowal", "schował"),
         ] {
